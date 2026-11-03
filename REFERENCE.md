@@ -1171,7 +1171,7 @@ FT <- FT - R16
 ```
 Opcode: `111100rr` (r=0 invalid)
 
-**`SUB R16,R16` is only native for FT.** There is no `SUB BC,DE`, `SUB DE,BC`, etc. To subtract two non-FT 16-bit registers, route through FT: `LD FT,BC` / `SUB FT,DE` / `LD BC,FT`. Subtracting immediates from any 16-bit register (`SUB BC,s8`, `SUB DE,i16`) is synthesized via `ADD` with a negated immediate.
+**`SUB R16,R16` is only native for FT.** There is no `SUB BC,DE`, `SUB DE,BC`, etc. The assembler synthesizes these forms as `EXG BC,FT` / `SUB FT,DE` / `EXG BC,FT` — the exchanges leave both FT and the source untouched. Hand-written, subtracting two non-FT 16-bit registers routes through FT: `LD FT,BC` / `SUB FT,DE` / `LD BC,FT`. Subtracting immediates from any 16-bit register (`SUB BC,s8`, `SUB DE,i16`) is synthesized via `ADD` with a negated immediate.
 
 #### SUB R8, i8 / SUB R16, s8 / SUB R16, i16
 Subtract immediate values.
@@ -1190,6 +1190,8 @@ Negate FT (two's complement).
 FT <- -FT
 ```
 Opcode: `11110000`
+
+`NEG R8` and `NEG R16` for any other register are **synthesized** by the assembler as `EXG R,hub` / `NEG hub` / `EXG R,hub` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)).
 
 #### EXT
 Sign-extend T into F.
@@ -1251,6 +1253,8 @@ Opcode: `00110000`
 #### NOT T / NOT FT
 One's complement.
 - **Synthesized** by assembler.
+
+`NOT R8` for `B`, `C`, `D`, `E`, `H`, `L` is also **synthesized** — `EXG R8,T` / `XOR T,$FF` / `EXG R8,T` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)).
 
 #### LS FT, R8
 Left-shift FT by amount in 8-bit register (masked to 4 bits).
@@ -1367,7 +1371,7 @@ The syntax `LD T, R8` / `LD R8, T` may suggest symmetric register-to-register mo
 - `LD T, r8` = **"move to T"** (load T from a source register)
 - `LD r8, T` = **"move from T"** (store T into a destination register)
 
-This pattern is not limited to `LD` — it applies across the instruction set. Arithmetic instructions (`ADD`, `AND`, `OR`, `XOR`, `CMP`, etc.) always operate on `T` as the accumulator. When an instruction accepts two register operands, one is almost invariably `T` (8-bit) or `FT` (16-bit). Think of T/FT as the hub through which all register data flows, not as peers among equals.
+This pattern is not limited to `LD` — it applies across the instruction set. Arithmetic instructions (`ADD`, `AND`, `OR`, `XOR`, `CMP`, etc.) always operate on `T` as the accumulator. When an instruction accepts two register operands, one is almost invariably `T` (8-bit) or `FT` (16-bit). Think of T/FT as the hub through which all register data flows, not as peers among equals. The assembler expands the missing non-hub ALU forms (`ADD B,D`, `CMP BC,DE`-style operands) into `EXG`-based sequences through the hub — see [Register-to-Register ALU](#register-to-register-alu-via-exg) — but the hub remains the underlying data path.
 
 #### LD R8, i8
 Load immediate byte into 8-bit register.
@@ -2268,6 +2272,34 @@ Register lists use `/` to separate registers, e.g., `PUSH FT/HL`, `PUSH BC/DE/HL
 - `EXG R8, R8` → `EXG T, src` / `EXG T, dest` / `EXG T, src` (3-exchange via T)
 - `EXG R16, R16` → `EXG FT, src` / `EXG FT, dest` / `EXG FT, src` (3-exchange via FT)
 
+#### Register-to-Register ALU (via EXG)
+
+`ADD`, `SUB`, `AND`, `OR`, `XOR` and `CMP` natively take only `T` (8-bit) or `FT` (16-bit) as destination. The remaining register-to-register forms are synthesized as an exchange thunk; the exchanges restore the operands and the hub register, so nothing besides the documented result is modified.
+
+| Instruction | Reads | Writes | Clobbers | Expands To |
+|---|---|---|---|---|
+| `ADD R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `ADD T,src` / `EXG dest,T` |
+| `SUB R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `SUB T,src` / `EXG dest,T` |
+| `AND/OR/XOR R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `OP T,src` / `EXG dest,T` |
+| `CMP R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | F | FT | `EXG dest,T` / `CMP T,src` / `EXG dest,T` |
+| `ADD/SUB R16,R16` (dest ≠ FT) | R8/R8 - R16/R16 | dest R16 | dest pair | `EXG dest,FT` / `OP FT,src` / `EXG dest,FT` |
+| `CMP R16,R16` (dest ≠ FT) | R8/R8 - R16/R16 | F | FT | `PUSH dest` / `EXG FT,dest` / `CMP FT,src` / `EXG T,dest.lo` / `POP dest` |
+
+- When the source is the hub register (`ADD B,T`, `SUB DE,FT`, `CMP BC,FT`), the middle instruction reads the destination instead — it holds the pre-exchange hub value after the first exchange.
+- `AND`, `OR` and `XOR` are 8-bit instructions, so they have no 16-bit forms.
+- `CMP R16,R16` costs 5 instructions (20 cycles) and uses one pair-stack slot transiently (push/pop are balanced, even in the conditional form). When FT is free, the native `CMP FT,R16` after `LD FT,dest` is cheaper; prefer it in cycle-critical code. The expansion saves the destination's high byte on the pair stack because CMP destroys `F`, and carries the hub's low byte in the destination's low byte across the exchange.
+- `CMP` sets the comparison flags in `F` exactly as the native form does; the other ALU forms never touch `F`.
+- `CMP F,R8` is the one exception: the destination is the flags register itself, so the closing exchange would carry the fresh flags out of `F`. It expands to just `EXG F,T` / `CMP T,src` and leaves `T` holding the old `F` value.
+
+**Self-operations** (`OP X,X`) collapse to a direct expansion instead of the thunk:
+
+| Instruction | Writes | Expands To | Notes |
+|---|---|---|---|
+| `ADD X,X` | X | `EXG` / `ADD T,T` (8-bit) or `LS FT,1` (16-bit) / `EXG` | doubling |
+| `SUB X,X`, `XOR X,X` | X | `LD X,0` (16-bit via the immediate-load synthesis) | |
+| `AND X,X`, `OR X,X` | — | *(nothing)* | assembler warns — likely a typo |
+| `CMP X,X` | F | `LD F,$02` | assembler warns; the result is statically equal (FLAGS_EQ) |
+
 #### PICK with Immediate
 
 | Instruction | Reads | Writes | Clobbers |
@@ -2304,6 +2336,7 @@ The following cannot be fully enumerated as they apply to any instruction or any
 - **SUB synthesized forms**: Do **not** set F flags — only `CMP` and `TST` set flags.
 - **Post-increment/pre-decrement**: The register is modified as a side effect of the synthesized sequence.
 - **INST/CC**: The `!CC` is the inverse condition (for example, `EQ` → `NE`, `LT` → `GE`).
+- **Self-operations**: `AND X,X` and `OR X,X` warn and emit nothing; `CMP X,X` warns and emits `LD F,$02`.
 
 ---
 
