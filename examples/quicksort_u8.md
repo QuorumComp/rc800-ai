@@ -126,8 +126,7 @@ partition_u8:
         ld      c,t             ; C = loop counter
 
         ; Restore base pointer and set up scan/swap pointers
-        ld      t,1             ; PICK index (clobbers T; C already holds the counter)
-        pick    bc              ; BC = base (from BC stack)
+        pick    bc,1           ; BC = base (from BC stack; C's counter survives)
         ld      ft,bc
         ld      de,ft           ; DE = scan pointer
         ld      hl,ft           ; HL = swap pointer
@@ -162,10 +161,7 @@ partition_u8:
 
         ; Return pivot position = swap_idx = HL - base
         ld      ft,hl           ; FT = swap address
-        ld      de,ft           ; DE = swap address (survives the index load)
-        ld      t,1             ; PICK index (clobbers FT)
-        pick    bc              ; BC = base
-        ld      ft,de           ; FT = swap address
+        pick    bc,1           ; BC = base (FT survives the pick)
         sub     ft,bc           ; T = swap index
 
         pop     hl/de/bc

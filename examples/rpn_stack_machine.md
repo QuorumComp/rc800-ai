@@ -1,5 +1,12 @@
 # RPN Stack Machine: Forth-like Calculator on the FT Stack
 
+> **Stale — pending update.** Parts of this example use the removed
+> T-indexed `PICK`: the dynamic-depth words (`n@`, `pick`) indexed the FT
+> stack with a runtime value, which the immediate-only `PICK` cannot
+> express; the cycle counts for the static forms (`PICK FT,n`) predate the
+> single-instruction encoding. The `PUSH`/`POP`/`SWAP` material is current.
+> Do not copy the `PICK` sequences from this file until it is updated.
+
 The RC800 is a natural stack machine. The FT register has its own 256-word
 independent stack with native `PUSH` (duplicate), `POP` (drop), `SWAP`
 (exchange with next entry), and `PICK` (indexed access). Combined with BC as a

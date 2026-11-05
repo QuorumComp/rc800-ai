@@ -1,5 +1,12 @@
 # PICK as O(1) Lookup Table
 
+> **Stale — pending update.** This example predates the immediate-index `PICK`:
+> its lookup indexes the table with a runtime value in `T`, an encoding the ISA
+> no longer has (`PICK` now takes only an immediate index). The rewrite should
+> express the variable-depth lookup via an `LCR` stack-pointer rewind and
+> re-measure the cost model. Do not copy the `PICK` sequences from this file
+> until it is updated.
+
 `PICK R16` reads its stack index from `T`, giving direct random access to previously pushed values. Pre-load a table onto any register stack, then index into it in constant time — no loop, no pointer arithmetic. The pattern pays off when the table replaces a genuinely expensive per-element computation inside a tight loop, and the one-time setup cost is amortized across enough iterations.
 
 ### Register Allocation

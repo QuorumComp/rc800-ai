@@ -462,8 +462,8 @@ Each 16-bit register pair has its own 256-word (16-bit word) on-chip stack. The 
 - **PUSH r** — duplicates top value, decrements stack pointer
 - **POP r** — increments stack pointer, loads new top into register
 - **SWAP r** — exchanges register with next stack entry
-- **PICK r** — replaces register with entry at index, where the index is read from `T` whatever the target stack is. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the one before that, and so on. Loading the index with `LD T,n` writes FT — and the FT stack top, which is the same storage.
-- **STOW r** — writes the register into the entry at index, where the index is read from `T` whatever the target stack is. The register and SP are unchanged. `r` is `BC`, `DE` or `HL`; there is no `STOW FT`, because `T` is also the low byte of the value. Loading the index with `LD T,n` writes FT — and the FT stack top, which is the same storage. See [Register-Stack Local Variables](#register-stack-local-variables) for using `PICK`/`STOW` as a local-variable frame.
+- **PICK r,i8** — replaces register with the entry at the immediate index. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the one before that, and so on. Only the named pair is written — `T` and every other register survive.
+- **STOW r,i8** — writes the register into the entry at the immediate index. The register and SP are unchanged, and only the named pair is read. All four pairs work, `STOW FT,i` included. See [Register-Stack Local Variables](#register-stack-local-variables) for using `PICK`/`STOW` as a local-variable frame.
 
 #### Power-up state
 
@@ -490,7 +490,7 @@ fault, underflow is silent.
   - `SWAP` at SP `$FF` exchanges the register with entry `$00`. At SP
     `$00`, `PUSH` faults but `SWAP` does not — it exchanges entries `$00`
     and `$01`.
-  - `PICK`/`STOW` compute `SP + T` modulo 256: an index that runs off
+  - `PICK`/`STOW` compute `SP + #i8` modulo 256: an index that runs off
     either end wraps silently around the ring of cells.
   - An `LCR` SP write takes any value; no bound is checked.
 
@@ -564,9 +564,7 @@ This model applies to all four register stacks (FT, BC, DE, HL). Each register i
 
 - **`PUSH FT` duplicates, it does not "push the register."** The instruction creates a copy of the current TOS on the stack below. It does not move FT to a new stack position while leaving the old position empty. After push, FT and `Stack[SP+1]` are identical.
 
-- **`PICK` takes its index from `T`, never from the named pair.** `PICK BC` reads `Stack[BC][T]` — `C` is part of the value being read, not the index. Because the index load is `LD T,n`, it writes FT and the FT stack top; park FT around it when a live value has to survive.
-
-- **`STOW` takes its index from `T` too.** `STOW BC` writes BC into `Stack[BC][T]`. It does not move SP and does not change BC, so a read-modify-write can reuse the index already in T after a `PICK BC/DE/HL`. There is no `STOW FT`: T is the low byte of FT, so the value and the index cannot be independent.
+- **`PICK`/`STOW` take an immediate index and touch nothing else.** `PICK BC,2` reads `Stack[BC][2]`; `STOW DE,1` writes `Stack[DE][1]`. Index 0 is the register itself, so `PICK r,0` and `STOW r,0` are no-ops. Neither instruction reads `T`, moves SP, or writes flags — there is no register-operand form.
 
 #### Using the FT Stack for RPN Calculations
 
@@ -644,7 +642,7 @@ See [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) for a complete RPN c
         swap ft            ; FT = $5678 (high word), $1234 on stack
 ```
 
-**`PICK FT, imm` assembler shorthand**: The assembler accepts an immediate index for FT: `PICK FT, 2` is `LD T,2` / `PICK FT`. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the one before that. For BC, DE and HL the immediate form is rejected — the implicit `LD T,imm` would clobber FT — so write the index load yourself (`LD T,2` / `PICK BC`).
+**`PICK`/`STOW` immediate index**: `PICK r,i8` and `STOW r,i8` take their stack index as an immediate operand byte. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the one before that. All four pairs accept both instructions, and the access writes nothing beyond the named pair.
 
 **Byte-by-byte operations using `EXG F,T`**: When performing 16-bit operations byte-by-byte on FT, use `EXG F,T` to swap between bytes without needing to save/restore through other registers:
 
@@ -663,7 +661,7 @@ All registers can be pushed/popped simultaneously (`PUSHA`/`POPA`), enabling fas
 
 #### Register-Stack Local Variables
 
-`PICK` and `STOW` make a register stack a frame of locals that can be read and updated in place without moving SP. Use BC or DE for the frame (HL carries the return address; FT has no `STOW`). The register is the scratch slot at depth 0, the locals are at depths 1..N, and the caller's saved pair is at depth N+1.
+`PICK` and `STOW` make a register stack a frame of locals that can be read and updated in place without moving SP. Use BC or DE for the frame (HL carries the return address). The register is the scratch slot at depth 0, the locals are at depths 1..N, and the caller's saved pair is at depth N+1.
 
 ```
         ; two 16-bit locals on the DE stack
@@ -673,23 +671,20 @@ All registers can be pushed/popped simultaneously (`PUSHA`/`POPA`), enabling fas
         push    de              ; allocate a zero local
         ; depth 0 = scratch, 1 = local 1, 2 = local 2, 3 = caller DE
 
-        ; local 2 = local 2 + 4; T survives PICK and ADD R16,s8
-        ld      t,2
-        pick    de
+        pick    de,2
         add     de,4
-        stow    de
+        stow    de,2           ; local 2 = local 2 + 4
 
         ; local 1 = (local 1 << 1) + BC, using FT
-        ld      t,1
-        pick    de
+        pick    de,1
         exg     ft,de           ; FT = local, DE = FT before the exchange
         ls      ft,1
         add     ft,bc
-        exg     ft,de           ; FT restored, T = 1, DE = result
-        stow    de
+        exg     ft,de           ; FT restored, DE = result
+        stow    de,1
 ```
 
-`PICK` and `STOW` leave T unchanged, and the native `ADD R16,s8` (or the synthesized `ADD R16,i16`) on the frame pair does not write T, so one index load covers a simple update. The double `EXG` restores FT — including T, so the `STOW` targets the same depth — and leaves the result in DE. The exchange does not undo the FT clobber from `LD T,n`: park FT around the index load if its value must survive, and keep the work between the exchanges register-only. The other pair holds the pre-exchange FT, so leave it untouched until the second exchange; a `PUSH`/`POP FT` there also changes the FT stack pointer.
+`PICK` and `STOW` are one instruction per fixed-slot access and clobber nothing outside the frame pair. The double `EXG` above only exists because the shift and add are FT-centric operations; it restores FT and leaves the result in DE. The other pair holds the pre-exchange FT, so leave it untouched until the second exchange; a `PUSH`/`POP FT` there also changes the FT stack pointer.
 
 The epilogue discards the scratch slot and the locals with `POP`; each pop loads the next entry, so the last one restores the saved pair. For N locals that is N+1 pops (the scratch slot and the N locals, then the saved pair). For a large frame, use `LCR` and park the return value first.
 
@@ -718,25 +713,20 @@ local_rmw:
         ; depth 0 = scratch, 1 = local 1, 2 = local 2, 3 = caller DE
 
         ld      de,ft
-        ld      t,2
-        stow    de              ; local 2 = x
+        stow    de,2           ; local 2 = x
 
-        ld      t,2
-        pick    de              ; DE = local 2
+        pick    de,2           ; DE = local 2
         add     de,4
-        ld      t,1
-        stow    de              ; local 1 = x + 4
+        stow    de,1           ; local 1 = x + 4
 
-        ld      t,1
-        pick    de              ; DE = local 1
-        exg     ft,de
+        pick    de,1           ; DE = local 1
+        exg     ft,de           ; FT = local 1, DE = x
         ls      ft,1
         add     ft,bc
-        exg     ft,de           ; FT restored, T = 1, DE = result
-        stow    de              ; local 1 = (x + 4) << 1 + y
+        exg     ft,de           ; FT = x, DE = result
+        stow    de,1           ; local 1 = (x + 4) << 1 + y
 
-        ld      t,1
-        pick    de              ; DE = local 1
+        pick    de,1           ; DE = local 1
         ld      ft,de           ; return value
 
         pop     de              ; discard scratch
@@ -923,20 +913,18 @@ There are two strategies for accessing stack parameters. The callee should emplo
 
 **Strategy 1 — `PICK` (params stay on stack):**
 
-`PUSH HL` duplicates the return address on the HL stack, shifting params to higher indices. `LD T,$nn` followed by `PICK HL` reads a parameter at a fixed index without disturbing the return address. Parameters remain on the stack and can be re-read at any time — useful when a param is accessed multiple times or conditionally.
+`PUSH HL` duplicates the return address on the HL stack, shifting params to higher indices. `PICK HL,nn` reads a parameter at a fixed index without disturbing the return address. Parameters remain on the stack and can be re-read at any time — useful when a param is accessed multiple times or conditionally.
 
 ```
         push    hl             ; dup ret; params shift to index 2+
-        ld      t,2            ; index
-        pick    hl             ; HL=arg1 (first stack param)
+        pick    hl,2          ; HL=arg1 (first stack param)
         ld      t,l            ; T=arg1 low byte
-        ld      t,3            ; index
-        pick    hl             ; HL=arg2
+        pick    hl,3          ; HL=arg2
         ld      t,l
         ; ... params remain on stack for later access ...
 ```
 
-The index is read from `T`, so each `LD T,$nn` clobbers FT and the FT stack top (same storage). FT is caller-saved and the parameter is read out of HL immediately, so nothing is lost here; park FT around the index load when a live `FT:FT'` pair must survive.
+The index is an immediate, so `PICK` clobbers nothing but its target pair: FT and the FT stack top survive the read, and a live `FT:FT'` pair needs no parking around it.
 
 **Strategy 2 — swap-pop (params consumed as accessed):**
 
@@ -1033,9 +1021,8 @@ f:
         push    hl             ; save ret on HL stack
         push    bc/de          ; callee-saved
 
-        ; PICK each stack param at fixed index (index in T, clobbers FT)
-        ld      t,2            ; index
-        pick    hl             ; HL=arg1
+        ; PICK each stack param at fixed index (immediate, clobbers nothing else)
+        pick    hl,2          ; HL=arg1
         ; ... body: compute result in FT ...
 
         push    ft             ; save result
@@ -1151,7 +1138,7 @@ Add signed immediate byte to 16-bit register.
 PC <- PC + 1
 R16 <- R16 + SignExtend(Code[PC])
 ```
-Opcode: `101111rr`
+Opcode: `100111rr`
 
 #### ADD R16, i16
 Add immediate 16-bit value to 16-bit register.
@@ -1556,35 +1543,30 @@ Swap FT, BC, DE, HL with their respective next stack entries
 ```
 Opcode: `11001100`
 
-#### PICK R16
-Replace register (stack top) with stack entry at index, where the index is read from `T` whatever the target stack is. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the entry before that, and so on deeper into the stack. After PICK, the register holds the picked value and thus becomes the new stack top. `T` is read but not written; the stack pointer is unchanged.
+#### PICK R16,i8
+Replace register (stack top) with the stack entry at the immediate index. Index 0 = the register itself (current top), index 1 = the last pushed value, index 2 = the entry before that, and so on deeper into the stack. After PICK, the register holds the picked value and thus becomes the new stack top. Only the named pair is written; `T`, the flags and the stack pointer are unchanged.
 ```
-R16 <- Stack[r][T]
+PC <- PC + 1
+R16 <- Stack[r][Code[PC]]
 ```
-Opcode: `000111rr`
+Opcode: `101111rr`, followed by the index byte `i8`
 
-#### STOW R16
-Write the register into the stack entry at index, where the index is read from `T` whatever the target stack is. Index 0 writes the register's own (topmost) entry with its current value, which is a no-op; index 1 writes the entry below, and so on. The register and the stack pointer are unchanged, and no flags are written. `T` is read but not written. `r` is `BC`, `DE` or `HL`; there is no `STOW FT` (T is also the low byte of the FT value) and no immediate form — load the index into T explicitly.
+#### STOW R16,i8
+Write the register into the stack entry at the immediate index. Index 0 writes the register's own (topmost) entry with its current value, which is a no-op; index 1 writes the entry below, and so on. The register and the stack pointer are unchanged, and no flags are written. All four pairs are valid, `STOW FT,i` included.
 ```
-Stack[r][T] <- R16
+PC <- PC + 1
+Stack[r][Code[PC]] <- R16
 ```
-Opcode: `000110rr` (r=1 BC, r=2 DE, r=3 HL; r=0 illegal)
+Opcode: `101101rr`, followed by the index byte `i8`
 
 An index past the current stack depth writes an unused entry; it does not trap. The value becomes visible if the stack later grows or the stack pointer is rewound.
 
 ```
-        ld      t,4             ; index
-        stow    bc              ; entry 4 of the BC stack <- BC
+        stow    bc,4           ; entry 4 of the BC stack <- BC
+        pick    bc,4           ; BC = entry 4 of the BC stack
 ```
 
-Because the index load writes FT and the FT stack top, park FT when it is live:
-
-```
-        push    ft
-        ld      t,e             ; index from E
-        stow    bc
-        pop     ft
-```
+The index is always the immediate operand — there is no register-indexed form. A variable depth needs the access expressed differently (for example, rewinding the stack pointer with `LCR`, see [Stack Pointer Access](#configuration-registers)).
 
 `PICK` and `STOW` together form a local-variable frame; see [Register-Stack Local Variables](#register-stack-local-variables).
 
@@ -1925,13 +1907,14 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `SWAP DE` | D/E - DE | D/E | DE ; DE (stack) |
 | `SWAP HL` | H/L - HL | H/L | HL ; HL (stack) |
 | `SWAPA` | F/T/B/C/D/E/H/L - FT/BC/DE/HL | F/T/B/C/D/E/H/L | FT/BC/DE/HL ; FT (stack)/BC (stack)/DE (stack)/HL (stack) |
-| `PICK FT` | F/T - FT | F/T | FT ; FT (stack) |
-| `PICK BC` | T ; B/C - BC | B/C | BC ; BC (stack) |
-| `PICK DE` | T ; D/E - DE | D/E | DE ; DE (stack) |
-| `PICK HL` | T ; H/L - HL | H/L | HL ; HL (stack) |
-| `STOW BC` | T ; B/C - BC | — | — ; BC (stack) |
-| `STOW DE` | T ; D/E - DE | — | — ; DE (stack) |
-| `STOW HL` | T ; H/L - HL | — | — ; HL (stack) |
+| `PICK FT,i8` | — | F/T | FT ; FT (stack) |
+| `PICK BC,i8` | — | B/C | BC ; BC (stack) |
+| `PICK DE,i8` | — | D/E | DE ; DE (stack) |
+| `PICK HL,i8` | — | H/L | HL ; HL (stack) |
+| `STOW FT,i8` | F/T - FT | — | — ; FT (stack) |
+| `STOW BC,i8` | B/C - BC | — | — ; BC (stack) |
+| `STOW DE,i8` | D/E - DE | — | — ; DE (stack) |
+| `STOW HL,i8` | H/L - HL | — | — ; HL (stack) |
 | `NOP` | — - — | — | — |
 | `J S8` | — - — | — | — ; PC |
 | `J (FT)` | F/T - FT | — | — ; PC |
@@ -1969,7 +1952,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 - **Reads/Writes/Clobbers notation**: see [How to read the Native Instruction Table](#how-to-read-the-native-instruction-table) for column definitions and a worked `CMP B,I8` example.
 - **Stack operations in the table:** For `PUSH R16`, the **Reads** column lists the two bytes of the 16-bit register that is pushed as a single word. The `; R16 (stack)` side effect in the **Clobbers** column means the value is duplicated onto that register's independent 16-bit stack. For `POP R16`, the **Writes** column lists the two bytes that are updated when the popped 16-bit word is loaded back into the register, and the **Clobbers** column lists the affected parent pair. `PUSHA`/`POPA` do the same for all four pairs at once.
-- **Stack operation semantics** (`PUSH`/`POP`/`SWAP`/`PICK`/`STOW`): see [Register Stacks](#register-stacks) and the [PUSH](#push-r16)/[POP](#pop-r16)/[SWAP](#swap-r16)/[PICK](#pick-r16)/[STOW](#stow-r16) instruction subsections.
+- **Stack operation semantics** (`PUSH`/`POP`/`SWAP`/`PICK`/`STOW`): see [Register Stacks](#register-stacks) and the [PUSH](#push-r16)/[POP](#pop-r16)/[SWAP](#swap-r16)/[PICK](#pick-r16i8)/[STOW](#stow-r16i8) instruction subsections.
 - **J/CC condition codes**: `LE`, `GT`, `LT`, `GE` (signed), `LEU`, `GTU`, `LTU`/`CS`, `GEU`/`CC` (unsigned), `EQ`/`Z` (equal), `NE`/`NZ` (not equal). All read F to evaluate the condition.
 - **LIO/LCO**: Assert IO or CODE signal respectively during the memory access.
 - **LCO** has no store form (only load).
@@ -2300,22 +2283,6 @@ Register lists use `/` to separate registers, e.g., `PUSH FT/HL`, `PUSH BC/DE/HL
 | `AND X,X`, `OR X,X` | — | *(nothing)* | assembler warns — likely a typo |
 | `CMP X,X` | F | `LD F,$02` | assembler warns; the result is statically equal (FLAGS_EQ) |
 
-#### PICK with Immediate
-
-| Instruction | Reads | Writes | Clobbers |
-|---|---|---|---|
-| `PICK FT,I8` | F/T - FT | F/T | FT ; FT (stack) |
-
-**Expansion:**
-- `PICK FT, imm` → `LD T, imm` / `PICK FT`
-
-The index is read from `T`, so only FT can take an immediate index without disturbing another register pair. `PICK BC,imm`, `PICK DE,imm` and `PICK HL,imm` are rejected — the implicit `LD T,imm` would clobber FT — so spell out the two steps:
-
-```
-        ld      t,2            ; index
-        pick    bc             ; BC = entry 2 of the BC stack
-```
-
 #### Template Synthesized Instructions
 
 The following cannot be fully enumerated as they apply to any instruction or any valid register combination:
@@ -2520,7 +2487,7 @@ See [`examples/exg_techniques.md`](examples/exg_techniques.md) for fully traced 
 
 ### Four Independent Stacks as Scratch Space
 
-The FT, BC, DE, and HL stacks are fully independent 16-bit word stacks. While BC, DE, and HL are primarily used for callee-saved register storage, each stack can serve as independent scratch space. `PUSH BC` does not affect the DE or HL stacks, so you can use one stack as a temporary buffer, another for parameter passing, and still another for loop counters — all without interfering. `PICK R16` gives O(1) indexed access into any stack and `STOW R16` gives O(1) indexed writes into the BC/DE/HL stacks (the index is read from `T`), and `LCR` can read or write the stack pointer directly for bulk rewind or depth queries. When data-segment memory is scarce, the register stacks are a natural place to park intermediate values that do not need to survive a function return.
+The FT, BC, DE, and HL stacks are fully independent 16-bit word stacks. While BC, DE, and HL are primarily used for callee-saved register storage, each stack can serve as independent scratch space. `PUSH BC` does not affect the DE or HL stacks, so you can use one stack as a temporary buffer, another for parameter passing, and still another for loop counters — all without interfering. `PICK R16,i8` gives O(1) indexed reads and `STOW R16,i8` O(1) indexed writes into any of the four stacks (the index is an immediate, and the access touches no other register), and `LCR` can read or write the stack pointer directly for bulk rewind or depth queries. When data-segment memory is scarce, the register stacks are a natural place to park intermediate values that do not need to survive a function return.
 
 ### LD R8,(FT) for Pointer-Safe Loads
 
@@ -2649,7 +2616,7 @@ B is preferred because it is part of BC (already pushed/popped at function bound
 
 #### Saving Multiple Parameters with PICK
 
-When a recursive routine needs more than one parameter preserved across a recursive call, the independent register stacks are the cleanest storage. Push the parameter register, then retrieve it with `PICK`, whose index lives in `T`. For example, after pushing `BC` and `DE` at function entry, `LD T,1` / `PICK BC` restores the saved `BC`, and `LD T,1` / `PICK DE` restores the saved `DE`, both without disturbing the stack. Note that each index load clobbers FT — the return register — so reload or park FT after the retrieval if the recovered values have to be combined in FT.
+When a recursive routine needs more than one parameter preserved across a recursive call, the independent register stacks are the cleanest storage. Push the parameter register, then retrieve it with a single `PICK` at the known depth. For example, after pushing `BC` and `DE` at function entry, `PICK BC,1` restores the saved `BC`, and `PICK DE,1` restores the saved `DE`, both without disturbing the stack and without clobbering anything else — FT, the return register, survives both retrievals.
 
 #### POP vs SWAP for Stack Retrieval
 
@@ -2703,10 +2670,10 @@ Concrete, fully-commented implementations of common patterns and idioms live in 
 | Bubble sort | [`bubble_sort_u8.md`](examples/bubble_sort_u8.md) | Nested DJ loops (H outer, L inner); saving the base pointer on the BC stack around an inner loop that clobbers C |
 | Quicksort | [`quicksort_u8.md`](examples/quicksort_u8.md) | Recursion with callee-saved stack frames; `PICK` to recover saved base/count; `LD R8,(FT)` to load pivot without clobbering T; FT stack to preserve intermediate values across recursive calls |
 | Recursive Fibonacci | [`fibonacci.md`](examples/fibonacci.md) | Saving parameters in callee-saved B across calls; `PUSH FT`/`POP FT` to stack intermediate results; `SWAP`/`POP` idiom for retrieval |
-| Population count (PICK table) | [`popcount_array.md`](examples/popcount_array.md) | `PICK` as O(1) lookup table; building a 16-entry table on the DE stack; nibble splitting; break-even analysis vs. naive per-bit loop |
+| Population count (PICK table) | [`popcount_array.md`](examples/popcount_array.md) | **Pending update for immediate-index `PICK`.** `PICK` as O(1) lookup table; building a 16-entry table on the DE stack; nibble splitting; break-even analysis vs. naive per-bit loop |
 | LCR stack pointer manipulation | [`lcr_stack_pointer.md`](examples/lcr_stack_pointer.md) | Reading/writing register stack pointers via `LCR`; bulk discard/rewind in 3 instructions; stack depth query |
 | Nibble to ASCII hex | [`nibble_to_hex.md`](examples/nibble_to_hex.md) | `INST/CC` conditional add; `'0'` base offset + conditional 7 for 'A'-'F' shift; no callee-saved registers needed |
 | setjmp/longjmp via LCR | [`setjmp_longjmp.md`](examples/setjmp_longjmp.md) | Saving/restoring all 4 register stack pointers via `LCR`; `PUSH HL` to capture return address; PUSH-duplicate survival across `LD C,i8` clobbering; `ADD T,1` to compensate for prologue pushes contaminating `SP_FT`, `SP_BC`, `SP_HL`; `PUSH FT`/`POP FT` to save the buffer pointer across the `SP_BC` restore (since `LD C,i8` clobbers `Stack[SP_BC]` at the restore point) |
 | Computed branch via FLAGS table | [`computed_branch.md`](examples/computed_branch.md) | 256-entry `FLAGS_*` dispatch table in code space; `LCO T,(FT)` lookup; `LD F,T` flag injection; `J/CC` chain with most-specific-first ordering; disjoint-range opcode dispatch where a value table cannot branch and a `CMP` cascade bloats |
-| RPN stack machine (Forth-like) | [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) | FT stack as Forth data stack; `PUSH FT` = `dup`, `POP FT` = `drop`, `SWAP FT` = `swap`, `PICK FT` = `n@`; BC as second-operand holding cell; operand pattern for all binary operations; full token-based interpreter dispatch |
+| RPN stack machine (Forth-like) | [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) | **Pending update for immediate-index `PICK`.** FT stack as Forth data stack; `PUSH FT` = `dup`, `POP FT` = `drop`, `SWAP FT` = `swap`, `PICK FT` = `n@`; BC as second-operand holding cell; operand pattern for all binary operations; full token-based interpreter dispatch |
 | Stack parameter passing | [`stack_params.md`](examples/stack_params.md) | HL stack parameter spillover; caller push order with sacrificial slot; callee `PUSH HL` / swap-pop parameter access; `PUSH FT` / `LD FT,HL` epilogue to save result and restore return address; nested call handling |
