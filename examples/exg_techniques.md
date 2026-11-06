@@ -1,57 +1,62 @@
 # EXG Techniques
 
-Native `EXG` exchanges T with any 8-bit register, or FT with any 16-bit register. The assembler synthesizes `EXG R8,R8` and `EXG R16,R16` for any other pair, but this file uses only native primitives.
+Native `EXG` swaps `T` with `F` — the only byte exchange — or `FT` with any 16-bit register pair. The assembler synthesizes `EXG R16,R16` for any two pairs; there is no byte exchange through `T`, so byte swaps route through `T` with `LD`. This file uses only native primitives.
 
-## 3-Exchange via T
+## 3-Exchange via FT
 
-Swap any two non-T registers by routing through T. T is restored at the end:
-
-```
-        ; Initial: T=$10, B=$20, D=$30
-        exg     t,b            ; T=$20, B=$10
-        exg     t,d            ; T=$30, D=$20
-        exg     t,b            ; T=$10, B=$30
-        ; Result:  B=$30, D=$20, T=$10 (restored)
-```
-
-T is restored to its original value. The 3-exchange swaps B and D while leaving T unchanged.
-
-The same pattern works for 16-bit via FT:
+Swap any two non-FT pairs by routing through FT. FT is restored at the end:
 
 ```
         ; swap BC and DE via FT
         exg     ft,bc          ; FT=oldBC, BC=oldFT
         exg     ft,de          ; FT=oldDE, DE=oldBC
-        exg     ft,bc          ; FT=oldBC, BC=oldDE
+        exg     ft,bc          ; FT=oldFT, BC=oldDE
+        ; BC and DE exchanged, FT unchanged
 ```
+
+`EXG FT,BC` swaps `T`↔`C` **and** `F`↔`B` in one instruction, which is why a pair is the unit of exchange: a pair's low byte is one exchange away from the hub, and its high byte arrives in `F`, which the hub already talks to natively.
+
+## Swapping Bytes
+
+A byte swap costs three moves and leaves the scratch holding the value it took out:
+
+```
+        ; Initial: T=$10, B=$20, C=$30
+        ld      t,b            ; T=$20
+        ld      b,c            ; B=$30
+        ld      c,t            ; C=$20
+        ; Result:  B=$30, C=$20, T=$20 (B's old value)
+```
+
+When `T` must survive, or the bytes are low halves of pairs, exchange whole pairs instead and let the `F`↔`B` half of the exchange carry the byte across.
 
 ## Register Permutation
 
-Any permutation decomposes into swaps. All examples below use native EXG only.
+Any permutation decomposes into swaps. All examples below use native `EXG` only.
 
-### Cycle B → D → E → B
+### Cycle BC → DE → HL → BC
 
-B receives E's value, D receives B's, E receives D's. This is a 3-cycle `(B D E)` — it executes in 4 exchanges by streaming values through T. The first exchange parks T's original value in B; subsequent exchanges deposit each carried value into the next register; the final exchange with B restores T:
-
-```
-        ; Initial: T=x, B=$11, D=$22, E=$33
-        exg     t,b            ; T=$11, B=x    (park T's original in B)
-        exg     t,d            ; T=$22, D=$11  (stream $11 into D)
-        exg     t,e            ; T=$33, E=$22  (stream $22 into E)
-        exg     t,b            ; T=x,   B=$33  (stream $33 into B, restore T)
-        ; Result:  B=$33, D=$11, E=$22, T=x
-```
-
-k-cycle = k exchanges. A 2-cycle `(B D)` is the 3-exchange swap: `EXG T,B; EXG T,D; EXG T,B`. Arbitrary permutations decompose into disjoint cycles and chain them sequentially — T restores after each cycle.
-
-### Swap B and E via T
+BC receives HL's value, DE receives BC's, HL receives DE's. This is a 3-cycle `(BC DE HL)` — it executes in 4 exchanges by streaming values through FT. The first exchange parks FT's original value in BC; subsequent exchanges deposit each carried value into the next register; the final exchange with BC restores FT:
 
 ```
-        ; Initial: T=x, B=$11, E=$44
-        exg     t,b            ; T=$11, B=x
-        exg     t,e            ; T=$44, E=$11
-        exg     t,b            ; T=x,    B=$44
-        ; Result:  B=$44, E=$11, T=x (restored)
+        ; Initial: FT=x, BC=$1122, DE=$3344, HL=$5566
+        exg     ft,bc          ; FT=$1122, BC=x     (park FT's original in BC)
+        exg     ft,de          ; FT=$3344, DE=$1122 (stream $1122 into DE)
+        exg     ft,hl          ; FT=$5566, HL=$3344 (stream $3344 into HL)
+        exg     ft,bc          ; FT=x,     BC=$5566 (stream $5566 into BC, restore FT)
+        ; Result:  BC=$5566, DE=$1122, HL=$3344, FT=x
+```
+
+k-cycle = k+1 exchanges. A 2-cycle `(BC DE)` is the 3-exchange swap: `EXG FT,BC; EXG FT,DE; EXG FT,BC`. Arbitrary permutations decompose into disjoint cycles and chain them sequentially — FT restores after each cycle. Bytes cycle the same way with `LD`, at the same k+1 instructions.
+
+### Swap BC and HL via FT
+
+```
+        ; Initial: FT=x, BC=$1122, HL=$5566
+        exg     ft,bc          ; FT=$1122, BC=x
+        exg     ft,hl          ; FT=$5566, HL=$1122
+        exg     ft,bc          ; FT=x,     BC=$5566
+        ; Result:  BC=$5566, HL=$1122, FT=x (restored)
 ```
 
 ## Byte Reorganization Within FT

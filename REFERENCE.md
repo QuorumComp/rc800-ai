@@ -1178,7 +1178,7 @@ FT <- -FT
 ```
 Opcode: `11110000`
 
-`NEG R8` and `NEG R16` for any other register are **synthesized** by the assembler as `EXG R,hub` / `NEG hub` / `EXG R,hub` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)).
+`NEG F` is **synthesized** as `NOT F` / `ADD F,$01` (two instructions, and the hub byte is left alone). `NEG BC`/`NEG DE`/`NEG HL` are **synthesized** as `EXG R16,FT` / `NEG FT` / `EXG R16,FT` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)). Negating `B`, `C`, `D`, `E`, `H` or `L` is an operand error: spell it `LD T,B` / `NEG T` / `LD B,T`.
 
 #### EXT
 Sign-extend T into F.
@@ -1241,7 +1241,7 @@ Opcode: `00110000`
 One's complement.
 - **Synthesized** by assembler.
 
-`NOT R8` for `B`, `C`, `D`, `E`, `H`, `L` is also **synthesized** — `EXG R8,T` / `XOR T,$FF` / `EXG R8,T` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)).
+`NOT` for `B`, `C`, `D`, `E`, `H`, `L` is **not synthesized** — that expansion opened with the byte exchange through `T`, which is out of the instruction set. Spell it `LD T,B` / `XOR T,$FF` / `LD B,T`.
 
 #### LS FT, R8
 Left-shift FT by amount in 8-bit register (masked to 4 bits).
@@ -1336,10 +1336,11 @@ Every `LD` instruction that moves data between registers **must** have `T` (8-bi
         ld c, t        ; C <- T   (effectively C = B)
 ```
 
-Or use `EXG` for exchanges:
+Or exchange with the hub:
 
 ```
-        exg t, b       ; swap T and B
+        exg f, t       ; swap T and F (the only byte exchange)
+        exg ft, bc     ; swap FT and BC: T<->C and F<->B at once
 ```
 
 **16-bit transfers: always route through `FT`**
@@ -1400,14 +1401,16 @@ Opcode: `110110rr` (r=0 invalid)
 Load 16-bit immediate into register.
 - **Synthesized** by assembler.
 
-#### EXG T, R8
-Exchange T with an 8-bit register.
+#### EXG T, F
+Exchange T with F — the only byte exchange.
 ```
 Temp <- T
-T <- R8
-R8 <- Temp
+T <- F
+F <- Temp
 ```
-Opcode: `00010rrr` (r=1 invalid)
+Opcode: `00010000`
+
+There is no `EXG T,R8` row: exchanging `T` with `B`, `C`, `D`, `E`, `H` or `L` takes a pair exchange (`EXG FT,BC` swaps `T`↔`C` and `F`↔`B` together) or a pair of `LD`s through the hub.
 
 #### EXG FT, R16
 Exchange FT with a 16-bit register.
@@ -1848,12 +1851,6 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LD DE,FT` | F/T - FT | D/E | DE |
 | `LD HL,FT` | F/T - FT | H/L | HL |
 | `EXG T,F` | F/T - FT | F/T | FT |
-| `EXG T,B` | T/B - FT/BC | T/B | FT/BC |
-| `EXG T,C` | T/C - FT/BC | T/C | FT/BC |
-| `EXG T,D` | T/D - FT/DE | T/D | FT/DE |
-| `EXG T,E` | T/E - FT/DE | T/E | FT/DE |
-| `EXG T,H` | T/H - FT/HL | T/H | FT/HL |
-| `EXG T,L` | T/L - FT/HL | T/L | FT/HL |
 | `EXG FT,BC` | F/T/B/C - FT/BC | F/T/B/C | FT/BC |
 | `EXG FT,DE` | F/T/D/E - FT/DE | F/T/D/E | FT/DE |
 | `EXG FT,HL` | F/T/H/L - FT/HL | F/T/H/L | FT/HL |
@@ -2224,61 +2221,44 @@ Register lists use `/` to separate registers, e.g., `PUSH FT/HL`, `PUSH BC/DE/HL
 
 #### EXG Register-to-Register (not involving T/FT)
 
+Only whole pairs exchange here; a byte-to-byte exchange would have to travel through `T`, and the byte exchange row (`EXG T,R8`) is not part of the instruction set.
+
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
-| `EXG F,B` | F/B - FT/BC | F/B | FT/BC |
-| `EXG F,C` | F/C - FT/BC | F/C | FT/BC |
-| `EXG F,D` | F/D - FT/DE | F/D | FT/DE |
-| `EXG F,E` | F/E - FT/DE | F/E | FT/DE |
-| `EXG F,H` | F/H - FT/HL | F/H | FT/HL |
-| `EXG F,L` | F/L - FT/HL | F/L | FT/HL |
-| `EXG B,C` | B/C - BC | B/C | BC |
-| `EXG B,D` | B/D - BC/DE | B/D | BC/DE |
-| `EXG B,E` | B/E - BC/DE | B/E | BC/DE |
-| `EXG B,H` | B/H - BC/HL | B/H | BC/HL |
-| `EXG B,L` | B/L - BC/HL | B/L | BC/HL |
-| `EXG C,D` | C/D - BC/DE | C/D | BC/DE |
-| `EXG C,E` | C/E - BC/DE | C/E | BC/DE |
-| `EXG C,H` | C/H - BC/HL | C/H | BC/HL |
-| `EXG C,L` | C/L - BC/HL | C/L | BC/HL |
-| `EXG D,E` | D/E - DE | D/E | DE |
-| `EXG D,H` | D/H - DE/HL | D/H | DE/HL |
-| `EXG D,L` | D/L - DE/HL | D/L | DE/HL |
-| `EXG E,H` | E/H - DE/HL | E/H | DE/HL |
-| `EXG E,L` | E/L - DE/HL | E/L | DE/HL |
-| `EXG H,L` | H/L - HL | H/L | HL |
 | `EXG BC,DE` | B/C/D/E - BC/DE | B/C/D/E | BC/DE |
 | `EXG BC,HL` | B/C/H/L - BC/HL | B/C/H/L | BC/HL |
 | `EXG DE,HL` | D/E/H/L - DE/HL | D/E/H/L | DE/HL |
 
 **Expansions:**
-- `EXG R8, R8` → `EXG T, src` / `EXG T, dest` / `EXG T, src` (3-exchange via T)
 - `EXG R16, R16` → `EXG FT, src` / `EXG FT, dest` / `EXG FT, src` (3-exchange via FT)
+
+A byte swap is spelled with moves — `LD T,B` / `LD B,C` / `LD C,T` exchanges `B` and `C` in three instructions and leaves `T` holding the old `B`.
 
 #### Register-to-Register ALU (via EXG)
 
-`ADD`, `SUB`, `AND`, `OR`, `XOR` and `CMP` natively take only `T` (8-bit) or `FT` (16-bit) as destination. The remaining register-to-register forms are synthesized as an exchange thunk; the exchanges restore the operands and the hub register, so nothing besides the documented result is modified.
+`ADD`, `SUB`, `AND`, `OR`, `XOR` and `CMP` natively take only `T` (8-bit) or `FT` (16-bit) as destination. The 16-bit register-to-register forms are synthesized as an exchange thunk, and the 8-bit ones only when the destination is `F`, whose exchange is the native `EXG T,F`; the exchanges restore the operands and the hub register, so nothing besides the documented result is modified.
 
 | Instruction | Reads | Writes | Clobbers | Expands To |
 |---|---|---|---|---|
-| `ADD R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `ADD T,src` / `EXG dest,T` |
-| `SUB R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `SUB T,src` / `EXG dest,T` |
-| `AND/OR/XOR R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | dest R8 | dest pair | `EXG dest,T` / `OP T,src` / `EXG dest,T` |
-| `CMP R8,R8` (dest ≠ T) | R8/R8 - R16/R16 | F | FT | `EXG dest,T` / `CMP T,src` / `EXG dest,T` |
+| `ADD/SUB/AND/OR/XOR F,R8` | F/R8 - FT/R8 | F | FT | `EXG F,T` / `OP T,src` / `EXG F,T` |
 | `ADD/SUB R16,R16` (dest ≠ FT) | R8/R8 - R16/R16 | dest R16 | dest pair | `EXG dest,FT` / `OP FT,src` / `EXG dest,FT` |
-| `CMP R16,R16` (dest ≠ FT) | R8/R8 - R16/R16 | F | FT | `PUSH dest` / `EXG FT,dest` / `CMP FT,src` / `EXG T,dest.lo` / `POP dest` |
+| `CMP F,R8` | F/R8 - FT/R8 | F | FT | `EXG F,T` / `CMP T,src` |
+| `CMP R16,R16` (dest ≠ FT) | R8/R8 - R16/R16 | F | FT | `PUSH dest` / `EXG FT,dest` / `CMP FT,src` / `LD T,dest.lo` / `POP dest` |
 
-- When the source is the hub register (`ADD B,T`, `SUB DE,FT`, `CMP BC,FT`), the middle instruction reads the destination instead — it holds the pre-exchange hub value after the first exchange.
+A byte destination other than `F` (`ADD B,D`, `CMP E,H`, …) is an operand error, with or without synthesis: its expansion needed `EXG T,R8`, which is out of the instruction set. Spell it through the hub by hand — `LD T,B` / `ADD T,D` / `LD B,T`, or `EXG FT,BC` / `ADD T,D` / `EXG FT,BC` when the destination is a pair's low byte and the hub must survive.
+
+- When the source is the hub register (`ADD F,T`, `SUB DE,FT`, `CMP BC,FT`), the middle instruction reads the destination instead — it holds the pre-exchange hub value after the first exchange.
 - `AND`, `OR` and `XOR` are 8-bit instructions, so they have no 16-bit forms.
 - `CMP R16,R16` costs 5 instructions (20 cycles) and uses one pair-stack slot transiently (push/pop are balanced, even in the conditional form). When FT is free, the native `CMP FT,R16` after `LD FT,dest` is cheaper; prefer it in cycle-critical code. The expansion saves the destination's high byte on the pair stack because CMP destroys `F`, and carries the hub's low byte in the destination's low byte across the exchange.
 - `CMP` sets the comparison flags in `F` exactly as the native form does; the other ALU forms never touch `F`.
 - `CMP F,R8` is the one exception: the destination is the flags register itself, so the closing exchange would carry the fresh flags out of `F`. It expands to just `EXG F,T` / `CMP T,src` and leaves `T` holding the old `F` value.
 
-**Self-operations** (`OP X,X`) collapse to a direct expansion instead of the thunk:
+**Self-operations** (`OP X,X`) collapse to a direct expansion instead of the thunk; byte doubling (`ADD B,B`) is the exception that stays an error, since doubling a byte needs the byte exchange:
 
 | Instruction | Writes | Expands To | Notes |
 |---|---|---|---|
-| `ADD X,X` | X | `EXG` / `ADD T,T` (8-bit) or `LS FT,1` (16-bit) / `EXG` | doubling |
+| `ADD F,F` | F | `EXG F,T` / `ADD T,T` / `EXG F,T` | doubling |
+| `ADD R16,R16` | dest R16 | `EXG` / `LS FT,1` / `EXG` | doubling |
 | `SUB X,X`, `XOR X,X` | X | `LD X,0` (16-bit via the immediate-load synthesis) | |
 | `AND X,X`, `OR X,X` | — | *(nothing)* | assembler warns — likely a typo |
 | `CMP X,X` | F | `LD F,$02` | assembler warns; the result is statically equal (FLAGS_EQ) |
@@ -2432,32 +2412,32 @@ This fits two independent 16-bit running values into the FT register and its sta
 
 ### EXG Techniques
 
-Native `EXG` exchanges T with any 8-bit register, or FT with any 16-bit register. The assembler synthesizes `EXG R8,R8` and `EXG R16,R16` for any other pair using a 3-exchange through the hub — but the native primitives are the building blocks for everything.
+Native `EXG` swaps `T` with `F`, or `FT` with any 16-bit pair. The assembler synthesizes `EXG R16,R16` for any two pairs with a 3-exchange through `FT`. There is no byte exchange through `T`: exchanging two bytes routes through `T` with `LD`, or through a pair exchange when the bytes are the low halves of a pair.
 
-**3-exchange via T**: swap any two non-T registers by routing through T. T is restored:
-
-```
-        ; swap B and D (T restored)
-        exg     t,b            ; T=oldB, B=oldT
-        exg     t,d            ; T=oldD, D=oldB
-        exg     t,b            ; T=oldT, B=oldD
-```
-
-**EXG vs LD**: `EXG` swaps (both values preserved, 3 instructions via hub). `LD` through the hub copies (source preserved, destination overwritten, 2 instructions). Use EXG when you need to reorganize values without losing either; use LD when you only need the destination.
-
-**Register permutation — cycle technique**: any permutation decomposes into disjoint cycles. A k-cycle `(r1 r2 r3 ... rk)` (r1 gets rk's value, r2 gets r1's, etc.) executes in exactly k exchanges by streaming values through T. The first exchange parks T's original value in r1; subsequent exchanges deposit each carried value into the next register; the final exchange with r1 restores T:
+**3-exchange via FT**: swap any two non-FT pairs by routing through FT. FT is restored:
 
 ```
-        ; Cycle (B D E): B gets E, D gets B, E gets D
-        ; Before: T=x, B=b, D=d, E=e
-        exg     t,b            ; T=b,  B=x    (park T's original in B)
-        exg     t,d            ; T=d,  D=b    (stream b into D)
-        exg     t,e            ; T=e,  E=d    (stream d into E)
-        exg     t,b            ; T=x,  B=e    (stream e into B, restore T)
-        ; After:  B=e, D=b, E=d, T=x
+        ; swap BC and DE (FT restored)
+        exg     ft,bc          ; FT=oldBC, BC=oldFT
+        exg     ft,de          ; FT=oldDE, DE=oldBC
+        exg     ft,bc          ; FT=oldFT, BC=oldDE
 ```
 
-k registers, k exchanges, T restored. A 2-cycle `(B D)` is the 3-exchange swap: `EXG T,B; EXG T,D; EXG T,B`. Arbitrary permutations chain disjoint cycles sequentially — T restores after each cycle, so they compose cleanly.
+**EXG vs LD**: `EXG` swaps (both values preserved). `LD` through the hub copies (source preserved, destination overwritten, 2 instructions). Swapping two bytes takes three `LD`s — `LD T,B` / `LD B,C` / `LD C,T`, which leaves `T` holding `B`'s old value. Use an exchange when you need to reorganize values without losing either; use a copy when you only need the destination.
+
+**Register permutation — cycle technique**: any permutation of the three pairs decomposes into disjoint cycles. A k-cycle `(r1 r2 r3 ... rk)` (r1 gets rk's value, r2 gets r1's, etc.) executes in k+1 exchanges by streaming values through FT. The first exchange parks FT's original value in r1; subsequent exchanges deposit each carried value into the next register; the final exchange with r1 restores FT:
+
+```
+        ; Cycle (BC DE HL): BC gets HL, DE gets BC, HL gets DE
+        ; Before: FT=x, BC=b, DE=d, HL=h
+        exg     ft,bc          ; FT=b,  BC=x    (park FT's original in BC)
+        exg     ft,de          ; FT=d,  DE=b    (stream b into DE)
+        exg     ft,hl          ; FT=h,  HL=d    (stream d into HL)
+        exg     ft,bc          ; FT=x,  BC=h    (stream h into BC, restore FT)
+        ; After:  BC=h, DE=b, HL=d, FT=old FT
+```
+
+k registers, k+1 exchanges, FT restored. A 2-cycle `(BC DE)` is the 3-exchange swap above. Arbitrary permutations chain disjoint cycles sequentially — FT restores after each cycle, so they compose cleanly. Bytes cycle the same way with `LD` instead of `EXG`, at the same k+1 instructions: `LD T,B` / `LD B,C` / `LD C,T` swaps `B` and `C` and leaves `T` holding `B`'s old value.
 
 **Byte reorganization within FT**: `EXG F,T` is native — it swaps the two bytes of FT. Use it for byte-by-byte 16-bit operations without saving to another register:
 
