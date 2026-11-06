@@ -62,7 +62,8 @@ setjmp:
         lcr     t,(c)           ; T = SP_FT (post-push value)
         add     t,1             ; T = pre-push SP_FT (compensate for the PUSH FT)
         pop     ft              ; restore buf pointer (SP_FT += 1)
-        ld      (ft),t          ; buf[0] = SP_FT
+        ld      c,t             ; park the byte: no LD (FT),T
+        ld      (ft),c          ; buf[0] = SP_FT
         add     ft,1            ; FT = buf+1
 
         ; Capture SP_DE -> buf[1].
@@ -71,7 +72,8 @@ setjmp:
         ld      c,RC8_SP_DE     ; C = $02
         lcr     t,(c)           ; T = SP_DE
         pop     ft              ; restore buf pointer
-        ld      (ft),t          ; buf[1] = SP_DE
+        ld      c,t             ; park the byte: no LD (FT),T
+        ld      (ft),c          ; buf[1] = SP_DE
         add     ft,1            ; FT = buf+2
 
         ; Capture SP_BC -> buf[2].
@@ -82,7 +84,8 @@ setjmp:
         lcr     t,(c)           ; T = SP_BC (post-prologue value)
         add     t,1             ; T = pre-prologue SP_BC (compensate for PUSH BC)
         pop     ft              ; restore buf pointer
-        ld      (ft),t          ; buf[2] = SP_BC
+        ld      c,t             ; park the byte: no LD (FT),T
+        ld      (ft),c          ; buf[2] = SP_BC
         add     ft,1            ; FT = buf+3
 
         ; Capture SP_HL -> buf[3].
@@ -93,7 +96,8 @@ setjmp:
         lcr     t,(c)           ; T = SP_HL (post-prologue value)
         add     t,1             ; T = pre-prologue SP_HL (compensate for PUSH HL)
         pop     ft              ; restore buf pointer
-        ld      (ft),t          ; buf[3] = SP_HL
+        ld      c,t             ; park the byte: no LD (FT),T
+        ld      (ft),c          ; buf[3] = SP_HL
         ; no ADD FT,1 — last slot
 
         pop     bc              ; restore buf pointer (SP_BC += 1)
@@ -178,7 +182,7 @@ longjmp:
 
 Assume `BC = $2004` (buf), `HL = $1050` (return address), and initial stack pointers `SP_FT = $FE`, `SP_BC = $FC`, `SP_DE = $FA`, `SP_HL = $FB`.
 
-**setjmp** — after the prologue (`PUSH HL`, `PUSH BC`), the pointers are `SP_HL = $FA`, `SP_BC = $FB`. The four captures store into `buf` without disturbing those SPs (each `PUSH FT`/`POP FT` pair is balanced on the FT stack). The `ADD T,1` in the SP_FT capture cancels the contamination from the capture's own `PUSH FT`; the `ADD T,1` in the SP_BC and SP_HL captures cancels the contamination from the prologue's `PUSH BC` and `PUSH HL`. The `POP BC` and `POP HL` at the end restore `SP_BC` and `SP_HL` to their pre-call values.
+**setjmp** — after the prologue (`PUSH HL`, `PUSH BC`), the pointers are `SP_HL = $FA`, `SP_BC = $FB`. The four captures store into `buf` without disturbing those SPs (each `PUSH FT`/`POP FT` pair is balanced on the FT stack, and the `LD C,T` that parks each byte writes only the cell the BC register aliases, `Stack[SP_BC]` — the copy `PUSH BC` left behind sits at `Stack[SP_BC+1]`, so the epilogue's `POP BC` still recovers the buffer pointer). The `ADD T,1` in the SP_FT capture cancels the contamination from the capture's own `PUSH FT`; the `ADD T,1` in the SP_BC and SP_HL captures cancels the contamination from the prologue's `PUSH BC` and `PUSH HL`. The `POP BC` and `POP HL` at the end restore `SP_BC` and `SP_HL` to their pre-call values.
 
 Result: `buf = [$FE, $FA, $FC, $FB]`, `T = 0`, `BC = $2004` restored, `HL = $1050` restored, stack pointers `SP_FT = $FE`, `SP_BC = $FC`, `SP_DE = $FA`, `SP_HL = $FB`.
 
@@ -203,9 +207,9 @@ Result: `T = $05`, `HL = $1050`, all four SPs restored to their pre-call values 
 
 ### Instruction Count
 
-- **setjmp**: 33 native instructions = 132 cycles (30 base + 3 compensation/restoration: `ADD T,1` for SP_BC, `ADD T,1` for SP_HL, `POP HL` in epilogue).
+- **setjmp**: 37 native instructions = 148 cycles (30 base + 3 compensation/restoration: `ADD T,1` for SP_BC, `ADD T,1` for SP_HL, `POP HL` in epilogue, + 4 byte parks: there is no `LD (FT),T`, so each capture parks the byte in `C` first — `C` is scratch here because `BC` is already saved on the BC stack).
 - **longjmp**: 33 native instructions = 132 cycles (29 base + 4 for the FT-stack save/restore around the BC restore).
-- Round-trip: 66 instructions = 264 cycles.
+- Round-trip: 70 instructions = 280 cycles.
 
 ### Why the Order Is FT, DE, BC, HL
 

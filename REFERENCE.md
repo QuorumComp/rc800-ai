@@ -69,7 +69,7 @@ A few common operations break this rule: `ADD R8, i8`, `CMP R8, i8`, and `LD R8,
 | Arithmetic | `ADD FT,BC` / `ADD DE,1` | result in left operand |
 | Load | `LD FT,BC` / `LD FT,$1234` | FT = value |
 | Pointer math | `ADD FT,BC` / `ADD BC,1` | FT/BC = new address |
-| Memory via FT | `LD T,(FT)` / `LD (FT),T` | T ↔ memory[FT] |
+| Memory via FT | `LD T,(FT)` / `LD (FT),B` … `LD (FT),L` | byte ↔ memory[FT] |
 
 **Flags:** Only `CMP` and `TST` set the F register. Arithmetic, bitwise, load, store, and move instructions do not update flags. There is no implicit flag setting on this architecture.
 
@@ -1858,7 +1858,6 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LD T,(BC)` | B/C - BC | T | FT |
 | `LD T,(DE)` | D/E - DE | T | FT |
 | `LD T,(HL)` | H/L - HL | T | FT |
-| `LD (FT),T` | F/T - FT | — | — |
 | `LD (BC),T` | T/B/C - FT/BC | — | — |
 | `LD (DE),T` | T/D/E - FT/DE | — | — |
 | `LD (HL),T` | T/H/L - FT/HL | — | — |
@@ -1879,7 +1878,6 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LIO T,(BC)` | B/C - BC | T | FT |
 | `LIO T,(DE)` | D/E - DE | T | FT |
 | `LIO T,(HL)` | H/L - HL | T | FT |
-| `LIO (FT),T` | F/T - FT | — | — |
 | `LIO (BC),T` | T/B/C - FT/BC | — | — |
 | `LIO (DE),T` | T/D/E - FT/DE | — | — |
 | `LIO (HL),T` | T/H/L - FT/HL | — | — |
