@@ -1410,7 +1410,7 @@ F <- Temp
 ```
 Opcode: `00010000`
 
-There is no `EXG T,R8` row: exchanging `T` with `B`, `C`, `D`, `E`, `H` or `L` takes a pair exchange (`EXG FT,BC` swaps `T`↔`C` and `F`↔`B` together) or a pair of `LD`s through the hub.
+There is no `EXG T,R8` row: `$11–$17` are illegal opcodes (they take the illegal-instruction fault), so exchanging `T` with `B`, `C`, `D`, `E`, `H` or `L` takes a pair exchange (`EXG FT,BC` swaps `T`↔`C` and `F`↔`B` together) or a pair of `LD`s through the hub.
 
 #### EXG FT, R16
 Exchange FT with a 16-bit register.
@@ -2221,7 +2221,7 @@ Register lists use `/` to separate registers, e.g., `PUSH FT/HL`, `PUSH BC/DE/HL
 
 #### EXG Register-to-Register (not involving T/FT)
 
-Only whole pairs exchange here; a byte-to-byte exchange would have to travel through `T`, and the byte exchange row (`EXG T,R8`) is not part of the instruction set.
+Only whole pairs exchange here; a byte-to-byte exchange would have to travel through `T`, and the byte exchange row (`EXG T,R8`) is not part of the instruction set — `$11–$17` are illegal opcodes.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
