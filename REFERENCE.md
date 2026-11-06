@@ -1122,7 +1122,7 @@ Add 16-bit register to FT.
 ```
 FT <- FT + R16
 ```
-Opcode: `111101rr`
+Opcode: `111111rr`
 
 #### ADD R8, i8
 Add immediate byte to 8-bit register.
@@ -1156,7 +1156,7 @@ Subtract 16-bit register from FT.
 ```
 FT <- FT - R16
 ```
-Opcode: `111100rr` (r=0 invalid)
+Opcode: `111110rr` (r=0 invalid)
 
 **`SUB R16,R16` is only native for FT.** There is no `SUB BC,DE`, `SUB DE,BC`, etc. The assembler synthesizes these forms as `EXG BC,FT` / `SUB FT,DE` / `EXG BC,FT` — the exchanges leave both FT and the source untouched. Hand-written, subtracting two non-FT 16-bit registers routes through FT: `LD FT,BC` / `SUB FT,DE` / `LD BC,FT`. Subtracting immediates from any 16-bit register (`SUB BC,s8`, `SUB DE,i16`) is synthesized via `ADD` with a negated immediate.
 
@@ -1176,7 +1176,7 @@ Negate FT (two's complement).
 ```
 FT <- -FT
 ```
-Opcode: `11110000`
+Opcode: `11111000`
 
 `NEG F` is **synthesized** as `NOT F` / `ADD F,$01` (two instructions, and the hub byte is left alone). `NEG BC`/`NEG DE`/`NEG HL` are **synthesized** as `EXG R16,FT` / `NEG FT` / `EXG R16,FT` (see [Register-to-Register ALU](#register-to-register-alu-via-exg)). Negating `B`, `C`, `D`, `E`, `H` or `L` is an operand error: spell it `LD T,B` / `NEG T` / `LD B,T`.
 
@@ -1248,7 +1248,7 @@ Left-shift FT by amount in 8-bit register (masked to 4 bits).
 ```
 FT <- FT << (R8 & 0xF)
 ```
-Opcode: `11100rrr` (r=0,1 invalid)
+Opcode: `11110rrr` (r=0,1 invalid)
 
 #### LS FT, i8
 Left-shift FT by immediate amount (masked to 4 bits).
@@ -1256,14 +1256,14 @@ Left-shift FT by immediate amount (masked to 4 bits).
 PC <- PC + 1
 FT <- FT << (Code[PC] & 0xF)
 ```
-Opcode: `10111000`
+Opcode: `10111010`
 
 #### RS FT, R8
 Logical right-shift FT by amount in 8-bit register (masked to 4 bits).
 ```
 FT <- FT >> (R8 & 0xF)
 ```
-Opcode: `11101rrr` (r=0,1 invalid)
+Opcode: `11100rrr` (r=0,1 invalid)
 
 #### RS FT, i8
 Logical right-shift FT by immediate amount (masked to 4 bits).
@@ -1271,14 +1271,14 @@ Logical right-shift FT by immediate amount (masked to 4 bits).
 PC <- PC + 1
 FT <- FT >> (Code[PC] & 0xF)
 ```
-Opcode: `10111001`
+Opcode: `10111000`
 
 #### RSA FT, R8
 Arithmetic right-shift FT by amount in 8-bit register (masked to 4 bits). Sign bit is preserved.
 ```
 FT <- FT >>> (R8 & 0xF)
 ```
-Opcode: `11111rrr` (r=0,1 invalid)
+Opcode: `11101rrr` (r=0,1 invalid)
 
 #### RSA FT, i8
 Arithmetic right-shift FT by immediate amount (masked to 4 bits).
@@ -1286,7 +1286,7 @@ Arithmetic right-shift FT by immediate amount (masked to 4 bits).
 PC <- PC + 1
 FT <- FT >>> (Code[PC] & 0xF)
 ```
-Opcode: `10111011`
+Opcode: `10111001`
 
 ---
 
@@ -1511,14 +1511,14 @@ Push all 16-bit registers onto their stacks simultaneously.
 ```
 Push FT, BC, DE, HL
 ```
-Opcode: `11111000`
+Opcode: `11101000`
 
 #### POPA
 Pop all 16-bit registers from their stacks simultaneously.
 ```
 Pop FT, BC, DE, HL
 ```
-Opcode: `11111001`
+Opcode: `11101001`
 
 **Stack width:** Each register stack is a 16-bit word stack. `PUSH R16` stores the full 16-bit value of the register, and `POP R16` restores a full 16-bit value. The two 8-bit halves are saved and restored together as a single word.
 
