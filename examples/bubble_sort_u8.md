@@ -47,7 +47,8 @@ bubble_sort_u8:
         push    bc              ; save base on BC stack (inner loop clobbers C)
 
 .inner_loop
-        ld      t,(de+)         ; T = arr[j], DE++
+        ld      t,(de)          ; T = arr[j]
+        add     de,1            ; DE++
         ld      c,t             ; C = arr[j]
         ld      t,(de)          ; T = arr[j+1]
 
@@ -56,7 +57,8 @@ bubble_sort_u8:
 
 .swap
         sub     de,1            ; DE = j
-        ld      (de+),t         ; arr[j] = old arr[j+1], DE++
+        ld      (de),t          ; arr[j] = old arr[j+1]
+        add     de,1            ; DE = j+1
         ld      t,c             ; T = old arr[j]
         ld      (de),t          ; arr[j+1] = old arr[j]
 

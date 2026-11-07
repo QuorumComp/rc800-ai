@@ -591,7 +591,8 @@ appropriate word. BC holds the token pointer, FT is the data stack:
         push    bc/de/hl     ; save callee-saved registers
 
 rpn_dispatch
-        ld      t,(bc+)      ; T = next token
+        ld      t,(bc)       ; T = next token
+        add     bc,1         ; advance the token pointer
         cmp     t,$ff        ; halt token?
         j/eq    .rpn_halt
         cmp     t,$80        ; reserved opcode range?

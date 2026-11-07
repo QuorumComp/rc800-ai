@@ -7,7 +7,7 @@ Finds the maximum value in an array of 8-bit unsigned integers. Demonstrates the
 | Register | Role | Rationale |
 |----------|------|-----------|
 | H | Loop counter | Part of callee-saved HL; pushed/popped with HL |
-| BC | Array pointer | Callee-saved; post-increment `(bc+)` advances through the array |
+| BC | Array pointer | Callee-saved; advanced through the array with `add bc,1` after each `ld t,(bc)` |
 | L | Running max | Part of callee-saved HL; holds the maximum value found so far |
 | T | Scratch | Caller-saved; used for memory loads and comparisons |
 
@@ -30,12 +30,14 @@ u8_max:
         push    bc/hl
 
         ld      h,t             ; H = loop counter = length
-        ld      t,(bc+)         ; T = arr[0], BC -> &arr[1]
+        ld      t,(bc)          ; T = arr[0]
+        add     bc,1            ; BC -> &arr[1]
         ld      l,t             ; L = running max = arr[0]
         j       .loop_end       ; DJ handles length=1 naturally
 
 .loop
-        ld      t,(bc+)         ; T = arr[i]
+        ld      t,(bc)          ; T = arr[i]
+        add     bc,1            ; advance the pointer
         cmp     t,l             ; F <- Flags[T - L]
         ld/gtu  l,t             ; L = T if T > L (unsigned)
 

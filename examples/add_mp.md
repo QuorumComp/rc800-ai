@@ -10,7 +10,7 @@ using 16-bit `ADD FT` to propagate the carry through F.
 | Register | Role | Rationale |
 |----------|------|-----------|
 | BC | Pointer to destination | In-out; `LD (BC),T` stores the sum, `ADD BC,1` advances it |
-| DE | Pointer to source | In-out; post-increment `(de+)` advances through source |
+| DE | Pointer to source | In-out; advanced through source with `add de,1` after each `ld t,(de)` |
 | FT | 16-bit accumulator | Caller-saved; reused for each byte's carry/sum pair |
 | H | Loop counter | Register value; HL is pushed/popped for the return address |
 | L | Carry between bytes | Register value; persists carry-in across loop iterations |
@@ -22,7 +22,7 @@ using H and L as loop counter and carry. The return address is pushed onto the
 HL stack and restored at the end.
 
 The destination pointer arrives in BC and is the same as the result pointer. The
-function reads each destination byte through `LD T,(BC+)`, computes the sum with
+function reads each destination byte through `LD T,(BC)` followed by `ADD BC,1`, computes the sum with
 the corresponding source byte and the running carry, restores the original
 destination pointer, and writes the sum back through `LD (BC),T` followed by
 `ADD BC,1`. The sum byte is stored directly from T, so it never needs to be
@@ -84,10 +84,12 @@ add_mp:
 
 .loop
         push    bc              ; save current dest pointer (read will advance it)
-        ld      t,(bc+)         ; T = dest_i, BC = dest_{i+1}
+        ld      t,(bc)          ; T = dest_i
+        add     bc,1            ; BC = dest_{i+1}
         ld      f,t             ; F = dest_i (stash; T free for src_i load)
 
-        ld      t,(de+)         ; T = src_i, DE = src_{i+1}
+        ld      t,(de)          ; T = src_i
+        add     de,1            ; DE = src_{i+1}
         push    de              ; save advanced source pointer
         ld      c,t             ; C = src_i
         ld      b,0             ; BC = $00:src_i

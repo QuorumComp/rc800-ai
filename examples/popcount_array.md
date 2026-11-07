@@ -13,7 +13,7 @@
 
 | Register | Role | Rationale |
 |----------|------|-----------|
-| BC | Array pointer | Callee-saved; `(bc+)` advances through the array |
+| BC | Array pointer | Callee-saved; advanced through the array with `add bc,1` after each `ld t,(bc)` |
 | H | Loop counter | Part of callee-saved HL; preserved by the prologue push |
 | L | Running total (popcount accumulator) | Part of callee-saved HL; persists across iterations |
 | DE | PICK table (on DE stack) | Callee-saved; 16-entry nibble-popcount table built at entry |
@@ -97,7 +97,8 @@ popcount_array:
         ld      e,$00           ; E = 0 (register = index 0)
 
 .loop
-        ld      t,(bc+)         ; T = next byte, BC advanced (2 native: ld+add)
+        ld      t,(bc)          ; T = next byte
+        add     bc,1            ; advance the pointer
         ld      f,t             ; F = byte (stash for high nibble)
         and     t,$0F           ; T = low nibble = PICK index
         pick    de              ; E = popcount(low nibble)

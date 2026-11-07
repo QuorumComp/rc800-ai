@@ -138,7 +138,7 @@ Each entry includes:
 
 | Pattern | When to Use | Example |
 |---|---|---|
-| **T/FT hub** | All data flows through T or FT | `LD T,(BC+)` / `ADD FT,DE` |
+| **T/FT hub** | All data flows through T or FT | `LD T,(BC)` / `ADD FT,DE` |
 | **BC pointer + T scratch** | Array traversal | `strchr`, `strlen`, `strchr` |
 | **BC pointer + DE pointer** | Dual array traversal | `strcmp`, `memcpy` |
 | **H/L as pair** | Loop counter + accumulator | `u8_max`, `sum_u8_array` |
