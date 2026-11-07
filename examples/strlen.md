@@ -8,7 +8,7 @@ per loop iteration (break-even at strings of length 2 or more).
 
 | Register | Role | Rationale |
 |----------|------|-----------|
-| BC | String pointer | Callee-saved; advanced through the string with `add bc,1` after each `ld t,(bc)` |
+| BC | String pointer | Callee-saved; post-increment `(bc+)` advances through the string |
 | DE | Start pointer | Callee-saved; holds the original pointer for final subtraction |
 | T | Byte scratch | Caller-saved; used for memory loads and null checks |
 | FT | Length / scratch | Caller-saved; computes `BC - DE` via `SUB FT,DE` at the end |
@@ -35,12 +35,11 @@ strlen:
         ld      de,ft           ; DE = start pointer (preserved across loop)
 
 .loop
-        ld      t,(bc)          ; T = *str
-        add     bc,1            ; BC advanced
+        ld      t,(bc+)         ; T = *str++, BC advanced
         cmp     t,0             ; null terminator?
         j/ne    .loop           ; not null, continue
 
-        sub     bc,1            ; BC = address of null terminator (undo the advance)
+        sub     bc,1            ; BC = address of null terminator (undo post-increment)
         ld      ft,bc           ; FT = BC
         sub     ft,de           ; FT = BC - DE = length
         pop     hl/de/bc        ; restore callee-saved registers

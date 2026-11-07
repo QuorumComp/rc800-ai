@@ -7,8 +7,8 @@ of the first differing bytes with the corresponding condition code in F.
 
 | Register | Role | Rationale |
 |----------|------|-----------|
-| BC | Pointer to s1 | Callee-saved; advanced through s1 with `add bc,1` after each `ld t,(bc)` |
-| DE | Pointer to s2 | Callee-saved; advanced through s2 with `add de,1` after each `ld t,(de)` |
+| BC | Pointer to s1 | Callee-saved; post-increment `(bc+)` advances through s1 |
+| DE | Pointer to s2 | Callee-saved; post-increment `(de+)` advances through s2 |
 | T | Byte from s2 / scratch | Caller-saved; primary comparison operand |
 | H | Byte from s1 | Part of callee-saved HL; holds first byte across CMP (which overwrites F) |
 
@@ -30,11 +30,9 @@ strcmp:
         push    bc/de/hl
 
 .loop
-        ld      t,(bc)          ; T = *s1
-        add     bc,1            ; s1++
+        ld      t,(bc+)         ; T = *s1++
         ld      h,t             ; H = byte from s1 (temp hold, HL is callee-saved)
-        ld      t,(de)          ; T = *s2
-        add     de,1            ; s2++
+        ld      t,(de+)         ; T = *s2++
         cmp     t,h             ; F = Flags[T - H]
         j/ne    .diff           ; different bytes → return difference
         cmp     t,0             ; both equal — null terminator?

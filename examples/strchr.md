@@ -6,7 +6,7 @@ Finds the first occurrence of a character in a null-terminated string.
 
 | Register | Role | Rationale |
 |----------|------|-----------|
-| BC | String pointer | Callee-saved; advanced through the string with `add bc,1` after each `ld t,(bc)` |
+| BC | String pointer | Callee-saved; post-increment `(bc+)` advances through the string |
 | D | Search character | Part of callee-saved DE; holds the character to find |
 | T | Byte scratch | Caller-saved; used for memory loads and comparisons |
 
@@ -33,15 +33,14 @@ strchr:
         ld      d,t             ; D = search character
 
 .loop
-        ld      t,(bc)          ; T = *str
-        add     bc,1            ; BC advanced
+        ld      t,(bc+)         ; T = *str++, BC advanced
         cmp     t,d             ; match?
         j/eq    .found          ; found the character
         cmp     t,0             ; null terminator?
         j/ne    .loop           ; not null, continue scanning
 
 .found
-        sub     bc,1            ; BC = pointer to matched byte (undo the advance)
+        sub     bc,1            ; BC = pointer to matched byte (undo post-increment)
         ld      ft,bc           ; result to FT
         pop     hl/de/bc
         j       (hl)
