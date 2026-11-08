@@ -151,8 +151,8 @@ main:
 ### Addressing Forms
 
 - Indirect: `(FT)`, `(BC)`, `(DE)`, `(HL)` — any 16-bit register pair
-- Post-increment: `(FT+)`, `(BC+)`, `(DE+)`, `(HL+)` — increments the register after the access (synthesized)
-- Pre-decrement: `(-FT)`, `(-BC)`, `(-DE)`, `(-HL)` — decrements the register before the access (synthesized)
+- Post-increment: `(FT+)`, `(BC+)`, `(DE+)`, `(HL+)` — advances the register by the access width after the access (8-bit → 1, 16-bit → 2)
+- Pre-decrement: `(-FT)`, `(-BC)`, `(-DE)`, `(-HL)` — moves the register back by the access width before the access
 - Store: `LD (R16), T` or `LD (R16+), T`
 - Load: `LD T, (R16)` or `LD T, (R16+)`
 
@@ -437,15 +437,14 @@ The [Native Instruction Table](#native-instruction-table) only lists native inst
 **Example:** `LD FT, (BC)` is synthesized as:
 
 ```
-        ld      t,(bc)
-        add     bc,1
-        exg     f,t
-        ld      t,(bc)
-        add     bc,-1
-        exg     f,t
+        exg     ft,bc
+        ld      c,(ft+)
+        ld      b,(ft)
+        add     ft,-1
+        exg     ft,bc
 ```
 
-During this sequence, `T`, `F`, `BC`, and `FT` are all modified at various points. The final result is in `FT`, but the intermediate steps are only safe if `BC` and `FT` are not needed simultaneously.
+During this sequence, `T`, `F`, `BC`, and `FT` are all modified at various points (the pointer is borrowed through `BC` via `EXG FT,BC`). The final result is in `FT` and `BC` is restored, but the intermediate steps are only safe if `BC` and `FT` are not needed simultaneously.
 
 ### 32-Bit Value Convention (`ft:ft'`)
 
@@ -2027,9 +2026,11 @@ Native `SUB` supports only register-to-register. These forms are synthesized by 
 
 #### Post-increment and Pre-decrement Memory Access
 
-The native instruction set does not include auto-increment/decrement addressing. These forms are synthesized for any 16-bit register pair (`FT`, `BC`, `DE`, `HL`).
+The native instruction set does not include auto-increment/decrement addressing for the general pointers (`BC`, `DE`, `HL`); those forms are synthesized for any 16-bit register pair. `FT` post-increment byte accesses are native (see below).
 
-**Target constraint**: the post-increment and pre-decrement load forms listed below target `T` only. There is no `LD C,(DE+)`, `LD B,(BC+)`, etc. — to load an 8-bit register other than `T` through a post-incrementing non-FT pointer, either load into `T` and transfer via `LD R8,T`, or use `FT` as the pointer (the `LD R8,(FT+)` / `LD R8,(-FT)` forms are synthesized separately; see [8-bit Memory Access through FT with Post-increment/Pre-decrement](#8-bit-memory-access-through-ft-with-post-incrementpre-decrement)).
+**A stepped access advances its pointer by the width of the access**: an 8-bit access by 1, a 16-bit access by 2. Plain `(R16)` / `(FT)` forms leave the pointer unchanged; post-increment `(R16+)` adds the width; pre-decrement `(-R16)` subtracts it. Little-endian means the low byte is always accessed first.
+
+**Target constraint**: the post-increment and pre-decrement *byte* load forms through a non-FT pointer target `T` only. There is no `LD C,(DE+)`, `LD B,(BC+)`, etc. — to load an 8-bit register other than `T` through a post-incrementing non-FT pointer, either load into `T` and transfer via `LD R8,T`, or use `FT` as the pointer (the `LD R8,(FT+)` byte form is native and `LD R8,(-FT)` is synthesized; see [8-bit Memory Access through FT with Post-increment/Pre-decrement](#8-bit-memory-access-through-ft-with-post-incrementpre-decrement)).
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
@@ -2081,13 +2082,15 @@ Loading or storing a full 16-bit register pair through a non-FT pointer requires
 | `LD (-DE),FT` | F/T/D/E - FT/DE | D/E | DE |
 | `LD (-HL),FT` | F/T/H/L - FT/HL | H/L | HL |
 
-**Expansions:**
-- `LD FT, (R16)` → `LD T, (R16)` / `ADD R16, 1` / `EXG F,T` / `LD T, (R16)` / `ADD R16, -1` / `EXG F,T`
-- `LD (R16), FT` → `LD (R16), T` / `ADD R16, 1` / `EXG F,T` / `LD (R16), T` / `ADD R16, -1` / `EXG F,T`
-- `LD FT, (R16+)` → `LD T, (R16)` / `ADD R16, 1` / `EXG F,T` / `LD T, (R16)` / `EXG F,T`
-- `LD (R16+), FT` → `LD (R16), T` / `ADD R16, 1` / `EXG F,T` / `LD (R16), T` / `EXG F,T`
-- `LD FT, (-R16)` → `LD T, (R16)` / `ADD R16, -1` / `EXG F,T` / `LD T, (R16)`
-- `LD (-R16), FT` → `EXG F,T` / `LD (R16), T` / `ADD R16, -1` / `EXG F,T` / `LD (R16), T`
+**Expansions** (`R16.lo` / `R16.hi` are the pointer pair's own byte halves; the stepped access advances the pointer by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access)):
+- `LD FT, (R16)` → `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT)` / `ADD FT,-1` / `EXG FT,R16`
+- `LD (R16), FT` → `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT),R16.hi` / `ADD FT,-1` / `EXG FT,R16`
+- `LD FT, (R16+)` → `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT+)` / `EXG FT,R16`
+- `LD (R16+), FT` → `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT+),R16.hi` / `EXG FT,R16`
+- `LD FT, (-R16)` → `ADD R16,-2` / `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT)` / `ADD FT,-1` / `EXG FT,R16`
+- `LD (-R16), FT` → `ADD R16,-2` / `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT),R16.hi` / `ADD FT,-1` / `EXG FT,R16`
+
+`EXG FT,R16` lends the pointer to `FT` so the native stepped-byte accesses can run through it, then returns the stepped pointer; a store keeps its `FT` value in `R16` across the swap. These expansions contain no ALU op except the `ADD R16,-2` pre-decrement, so they leave the condition flags untouched.
 
 #### 16-bit Memory Loads/Stores through FT
 
@@ -2114,17 +2117,19 @@ Loading or storing a full 16-bit register pair through `FT` also uses synthesize
 | `LD (-FT),DE` | F/T/D/E - FT/DE | F/T | FT |
 | `LD (-FT),HL` | F/T/H/L - FT/HL | F/T | FT |
 
-**Expansions (for BC/DE/HL through FT indirect):**
-- `LD R16, (FT)` → `LD low, (FT)` / `ADD FT, 1` / `LD high, (FT)` / `ADD FT, -1`
-- `LD (FT), R16` → `LD (FT), low` / `ADD FT, 1` / `LD (FT), high` / `ADD FT, -1`
-- `LD R16, (FT+)` → `LD low, (FT)` / `ADD FT, 1` / `LD high, (FT)`
-- `LD (FT+), R16` → `LD (FT), low` / `ADD FT, 1` / `LD (FT), high`
-- `LD R16, (-FT)` → `LD high, (FT)` / `ADD FT, -1` / `LD low, (FT)`
-- `LD (-FT), R16` → `ADD FT, -1` / `LD (FT), high` / `LD (FT), low`
+**Expansions (for BC/DE/HL through FT indirect;** `low` / `high` are the pair's byte halves; a stepped access advances FT by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access)**):**
+- `LD R16, (FT)` → `LD low, (FT+)` / `LD high, (FT)` / `ADD FT, -1`
+- `LD (FT), R16` → `LD (FT+), low` / `LD (FT), high` / `ADD FT, -1`
+- `LD R16, (FT+)` → `LD low, (FT+)` / `LD high, (FT+)`
+- `LD (FT+), R16` → `LD (FT+), low` / `LD (FT+), high`
+- `LD R16, (-FT)` → `ADD FT, -2` / `LD low, (FT+)` / `LD high, (FT)` / `ADD FT, -1`
+- `LD (-FT), R16` → `ADD FT, -2` / `LD (FT+), low` / `LD (FT), high` / `ADD FT, -1`
+
+Each byte step uses the native stepped-byte opcode (`LD R8,(FT+)` / `LD (FT+),R8`); the low byte is always accessed first (little-endian). Only the `ADD FT,±N` pointer adjustment touches the ALU, so the flags are left untouched.
 
 #### 8-bit Memory Access through FT with Post-increment/Pre-decrement
 
-The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer without corrupting it — unlike `LD T, (FT)` which overwrites T. Their post-increment and pre-decrement forms are synthesized by appending or prepending `ADD FT, ±1`. `F` is excluded because `LD F, (FT)` destroys the FT pointer, and `T` is covered by the [Post-increment and Pre-decrement Memory Access](#post-increment-and-pre-decrement-memory-access) section above.
+The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer without corrupting it — unlike `LD T, (FT)` which overwrites T. Their **post-increment forms are native** — `LD R8,(FT+)` (`$1A-$1F`) and `LD (FT+),R8` (`$12-$17`) advance FT by 1 in hardware. Their **pre-decrement forms are synthesized** by prepending `ADD FT, -1` (there is no native pre-decrement byte opcode). `F` is excluded because `LD F, (FT)` destroys the FT pointer (its post-increment form synthesizes as `LD F,(FT)` / `ADD FT,1`), and `T` is covered by the [Post-increment and Pre-decrement Memory Access](#post-increment-and-pre-decrement-memory-access) section above.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
