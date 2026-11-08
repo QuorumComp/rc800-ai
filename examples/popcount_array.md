@@ -43,7 +43,7 @@ A 16-entry nibble-popcount table collapses the inner loop to two `PICK` lookups 
 ; -- Notes:
 ; --   Without the table, each byte requires an 8-iteration shift-and-test
 ; --   inner loop (~352 cycles/byte).  The 16-entry table reduces per-byte
-; --   cost to 16 native instructions (64 cycles/byte), a ~5.5x speedup at
+; --   cost to 15 native instructions (60 cycles/byte), a ~5.8x speedup at
 ; --   N=255.  Setup costs 128 cycles: the first LD DE sets D=0 so later
 ; --   entries only need LD E,xx, and consecutive equal entries share one
 ; --   LD (the second just pushes the unchanged register).  Break-even at
@@ -97,7 +97,7 @@ popcount_array:
         ld      e,$00           ; E = 0 (register = index 0)
 
 .loop
-        ld      t,(bc+)         ; T = next byte, BC advanced (2 native: ld+add)
+        ld      t,(bc+)         ; T = next byte, BC advanced (1 native: stepped load)
         ld      f,t             ; F = byte (stash for high nibble)
         and     t,$0F           ; T = low nibble = PICK index
         pick    de              ; E = popcount(low nibble)
@@ -135,7 +135,7 @@ The table approach pays a one-time setup cost (building the 15-entry table) that
 | Approach | Setup | Per-byte | Total for N bytes |
 |----------|------:|---------:|-------------------|
 | Naive (8-iteration shift-and-test per byte) | 0 | ~352 | 352N |
-| Table (two PICK lookups per byte) | 128 | 64 | 128 + 64N |
+| Table (two PICK lookups per byte) | 128 | 60 | 128 + 60N |
 
 Setup is 28 native instructions (112 cycles) for the table build plus 4 instructions (16 cycles) for `LCR` cleanup. Two optimizations cut the build from 46 to 28 instructions: the first `LD DE,$0004` establishes `D=0` so later entries only need `LD E,xx` (1 instruction, not 2), and consecutive equal popcount values share one `LD` — the second entry just pushes the unchanged register (entries 13, 9, 5, 1).
 
@@ -148,7 +148,7 @@ Break-even at 128 + 64N = 352N, i.e. **N &lt; 1**. The table wins for any valid 
 | 100 | 35200 | 6528 | 5.4x |
 | 255 | 89760 | 16448 | 5.5x |
 
-The naive per-byte cost is dominated by the 8-iteration inner loop (10 instructions/bit: recover byte, mask bit 0, stash result, route accumulator through T, shift byte, update stash, `DJ`). The table approach replaces all 80 inner-loop instructions with 16 (two lookups, where the nibble in `T` is the index, plus two accumulator round-trips), at the cost of 128 cycles of one-time setup.
+The naive per-byte cost is dominated by the 8-iteration inner loop (10 instructions/bit: recover byte, mask bit 0, stash result, route accumulator through T, shift byte, update stash, `DJ`). The table approach replaces all 80 inner-loop instructions with 15 (two lookups, where the nibble in `T` is the index, plus two accumulator round-trips and the stepped byte load), at the cost of 128 cycles of one-time setup.
 
 ### When to Use
 

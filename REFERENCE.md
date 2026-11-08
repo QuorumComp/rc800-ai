@@ -395,6 +395,8 @@ Another non-obvious example:
 | `TST R16` | `F` | `FT` |
 | `LD T,(R16)` | `T` | `FT` |
 | `LD R8,(FT)` | `R8` | parent pair of `R8` |
+| `LD T,(R16+)` / `LD T,(-R16)` | `T` and the stepped pair | `FT` and that pair |
+| `LD F,(R16+)` | `F` and the stepped pair | `FT` and that pair |
 | `ADD R8,I8` | `R8` | parent pair of `R8` |
 | `LD F,I8` | `F` | `FT` |
 
@@ -1409,7 +1411,7 @@ F <- Temp
 ```
 Opcode: `00010000`
 
-There is no `EXG T,R8` row: `$11–$17` are illegal opcodes (they take the illegal-instruction fault), so exchanging `T` with `B`, `C`, `D`, `E`, `H` or `L` takes a pair exchange (`EXG FT,BC` swaps `T`↔`C` and `F`↔`B` together) or a pair of `LD`s through the hub.
+There is no `EXG T,R8` row: the `$10–$1F` block is the stepped-byte `LD` family (see [Post-increment and Pre-decrement Memory Access](#post-increment-and-pre-decrement-memory-access)), and its three `FT`-pointer cells (`$14`, `$18`, `$1C`) are illegal opcodes (they take the illegal-instruction fault), so exchanging `T` with `B`, `C`, `D`, `E`, `H` or `L` takes a pair exchange (`EXG FT,BC` swaps `T`↔`C` and `F`↔`B` together) or a pair of `LD`s through the hub.
 
 #### EXG FT, R16
 Exchange FT with a 16-bit register.
@@ -1873,6 +1875,18 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LD (FT),E` | F/T/E - FT/DE | — | — |
 | `LD (FT),H` | F/T/H - FT/HL | — | — |
 | `LD (FT),L` | F/T/L - FT/HL | — | — |
+| `LD T,(BC+)` | B/C - BC | T/BC | FT/BC |
+| `LD T,(DE+)` | D/E - DE | T/DE | FT/DE |
+| `LD T,(HL+)` | H/L - HL | T/HL | FT/HL |
+| `LD F,(BC+)` | B/C - BC | F/BC | FT/BC |
+| `LD F,(DE+)` | D/E - DE | F/DE | FT/DE |
+| `LD F,(HL+)` | H/L - HL | F/HL | FT/HL |
+| `LD (BC+),T` | T/B/C - FT/BC | BC | BC |
+| `LD (DE+),T` | T/D/E - FT/DE | DE | DE |
+| `LD (HL+),T` | T/H/L - FT/HL | HL | HL |
+| `LD (BC+),F` | F/B/C - FT/BC | BC | BC |
+| `LD (DE+),F` | F/D/E - FT/DE | DE | DE |
+| `LD (HL+),F` | F/H/L - FT/HL | HL | HL |
 | `LIO T,(FT)` | F/T - FT | T | FT |
 | `LIO T,(BC)` | B/C - BC | T | FT |
 | `LIO T,(DE)` | D/E - DE | T | FT |
@@ -1959,7 +1973,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 The assembler generates these convenience forms as safe sequences of native instructions with no unintended side effects. Use of synthesized instructions is encouraged — they produce the same machine code as the expanded form but yield shorter, more readable source.
 
-**Cycle counting**: each synthesized instruction expands to the number of native instructions listed in its "Expands To" column. Every native instruction costs 4 cycles. When counting cycles or instructions per loop iteration, count the *expanded* form, not the source form — for example, `LD T,(BC+)` is one source instruction but two native instructions (`LD T,(BC)` + `ADD BC,1` = 8 cycles).
+**Cycle counting**: each synthesized instruction expands to the number of native instructions listed in its "Expands To" column. Every native instruction costs 4 cycles. When counting cycles or instructions per loop iteration, count the *expanded* form, not the source form — for example, `LD C,(FT+)` is one source instruction but two native instructions (`LD C,(FT)` + `ADD FT,1` = 8 cycles), while `LD T,(BC+)` is a single native instruction (4 cycles).
 
 ### Synthesized Instruction Table
 
@@ -2026,36 +2040,42 @@ Native `SUB` supports only register-to-register. These forms are synthesized by 
 
 #### Post-increment and Pre-decrement Memory Access
 
-The native instruction set does not include auto-increment/decrement addressing for the general pointers (`BC`, `DE`, `HL`); those forms are synthesized for any 16-bit register pair. `FT` post-increment byte accesses are native (see below).
+A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native when the byte moved is a hub byte; every other step — a pre-decrement, any step through `FT`, and every 16-bit access — is synthesized by the assembler (see the sections below).
 
 **A stepped access advances its pointer by the width of the access**: an 8-bit access by 1, a 16-bit access by 2. Plain `(R16)` / `(FT)` forms leave the pointer unchanged; post-increment `(R16+)` adds the width; pre-decrement `(-R16)` subtracts it. Little-endian means the low byte is always accessed first.
 
-**Target constraint**: the post-increment and pre-decrement *byte* load forms through a non-FT pointer target `T` only. There is no `LD C,(DE+)`, `LD B,(BC+)`, etc. — to load an 8-bit register other than `T` through a post-incrementing non-FT pointer, either load into `T` and transfer via `LD R8,T`, or use `FT` as the pointer (the `LD R8,(FT+)` byte form is native and `LD R8,(-FT)` is synthesized; see [8-bit Memory Access through FT with Post-increment/Pre-decrement](#8-bit-memory-access-through-ft-with-post-incrementpre-decrement)).
+**Byte post-increment through a general pointer is native**: `LD T,(R16+)`, `LD (R16+),T`, `LD F,(R16+)` and `LD (R16+),F` over `BC`/`DE`/`HL` are the twelve stepped encodings of the `$10-$1F` block. The data byte is always a hub byte — `T` or `F` — and the stepped pointer is always `BC`, `DE` or `HL`. `FT` as the stepped pointer is illegal there: the byte would land inside the pointer being stepped.
+
+**Target constraint**: the native post-increment byte forms move the hub bytes only. There is no `LD C,(DE+)`, `LD B,(BC+)`, etc. — to step an 8-bit register other than `T`/`F`, either load into `T` and transfer via `LD R8,T`, or use `FT` as the pointer, whose stepped byte forms are synthesized (2 instructions); see [8-bit Memory Access through FT with Post-increment/Pre-decrement](#8-bit-memory-access-through-ft-with-post-incrementpre-decrement).
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
-| `LD T,(FT+)` | F/T - FT | F/T | FT |
 | `LD T,(BC+)` | B/C - BC | T/B/C | FT/BC |
 | `LD T,(DE+)` | D/E - DE | T/D/E | FT/DE |
 | `LD T,(HL+)` | H/L - HL | T/H/L | FT/HL |
-| `LD (FT+),T` | F/T - FT | F/T | FT |
+| `LD F,(BC+)` | B/C - BC | F/B/C | FT/BC |
+| `LD F,(DE+)` | D/E - DE | F/D/E | FT/DE |
+| `LD F,(HL+)` | H/L - HL | F/H/L | FT/HL |
 | `LD (BC+),T` | T/B/C - FT/BC | B/C | BC |
 | `LD (DE+),T` | T/D/E - FT/DE | D/E | DE |
 | `LD (HL+),T` | T/H/L - FT/HL | H/L | HL |
-| `LD T,(-FT)` | F/T - FT | F/T | FT |
+| `LD (BC+),F` | F/B/C - FT/BC | B/C | BC |
+| `LD (DE+),F` | F/D/E - FT/DE | D/E | DE |
+| `LD (HL+),F` | F/H/L - FT/HL | H/L | HL |
 | `LD T,(-BC)` | B/C - BC | T/B/C | FT/BC |
 | `LD T,(-DE)` | D/E - DE | T/D/E | FT/DE |
 | `LD T,(-HL)` | H/L - HL | T/H/L | FT/HL |
-| `LD (-FT),T` | F/T - FT | F/T | FT |
 | `LD (-BC),T` | T/B/C - FT/BC | B/C | BC |
 | `LD (-DE),T` | T/D/E - FT/DE | D/E | DE |
 | `LD (-HL),T` | T/H/L - FT/HL | H/L | HL |
 
-**Expansions:**
-- `LD T, (R16+)` → `LD T, (R16)` / `ADD R16, 1`
-- `LD (R16+), T` → `LD (R16), T` / `ADD R16, 1`
+The `(-R16),T` rows read the pair's own bytes as the address and write the byte now under the pointer; the pointer ends one below its entry value either way.
+
+**Expansions** (the four pre-decrement rows above; the post-increment rows are native):
 - `LD T, (-R16)` → `ADD R16, -1` / `LD T, (R16)`
 - `LD (-R16), T` → `ADD R16, -1` / `LD (R16), T`
+
+A hub byte through a **pre-decrementing** pair pointer is not offered: `LD F,(-R16)` and `LD (-R16),F` have no plain form to step from (`LD F,(R16)` / `LD (R16),F` are not native). Spell it as `add r16,-1` / `ld t,(r16)` / `exg t,f`, or take the native `ld f,(r16+)` and step back when the post-increment shape will do.
 
 #### 16-bit Memory Loads/Stores through R16
 
@@ -2082,19 +2102,19 @@ Loading or storing a full 16-bit register pair through a non-FT pointer requires
 | `LD (-DE),FT` | F/T/D/E - FT/DE | D/E | DE |
 | `LD (-HL),FT` | F/T/H/L - FT/HL | H/L | HL |
 
-**Expansions** (`R16.lo` / `R16.hi` are the pointer pair's own byte halves; the stepped access advances the pointer by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access)):
-- `LD FT, (R16)` → `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT)` / `ADD FT,-1` / `EXG FT,R16`
-- `LD (R16), FT` → `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT),R16.hi` / `ADD FT,-1` / `EXG FT,R16`
-- `LD FT, (R16+)` → `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT+)` / `EXG FT,R16`
-- `LD (R16+), FT` → `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT+),R16.hi` / `EXG FT,R16`
-- `LD FT, (-R16)` → `ADD R16,-2` / `EXG FT,R16` / `LD R16.lo,(FT+)` / `LD R16.hi,(FT)` / `ADD FT,-1` / `EXG FT,R16`
-- `LD (-R16), FT` → `ADD R16,-2` / `EXG FT,R16` / `LD (FT+),R16.lo` / `LD (FT),R16.hi` / `ADD FT,-1` / `EXG FT,R16`
+**Expansions** (the stepped access advances the pointer by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access); two native steps always leave the pointer two above where they started, which is why the plain and pre-decrement forms walk it back):
+- `LD FT, (R16+)` → `LD T, (R16+)` / `LD F, (R16+)`
+- `LD (R16+), FT` → `LD (R16+), T` / `LD (R16+), F`
+- `LD FT, (R16)` → `LD T, (R16+)` / `LD F, (R16+)` / `ADD R16, -2`
+- `LD (R16), FT` → `LD (R16+), T` / `LD (R16+), F` / `ADD R16, -2`
+- `LD FT, (-R16)` → `ADD R16, -2` / `LD T, (R16+)` / `LD F, (R16+)` / `ADD R16, -2`
+- `LD (-R16), FT` → `ADD R16, -2` / `LD (R16+), T` / `LD (R16+), F` / `ADD R16, -2`
 
-`EXG FT,R16` lends the pointer to `FT` so the native stepped-byte accesses can run through it, then returns the stepped pointer; a store keeps its `FT` value in `R16` across the swap. These expansions contain no ALU op except the `ADD R16,-2` pre-decrement, so they leave the condition flags untouched.
+The hub halves carry the word: `T` takes the low byte and `F` the high byte, each by a native stepped byte access. Only the `ADD R16,-2` pointer walks touch the ALU, and `ADD` does not write the condition flags (only `CMP` does), so these expansions leave them untouched.
 
 #### 16-bit Memory Loads/Stores through FT
 
-Loading or storing a full 16-bit register pair through `FT` also uses synthesized sequences; these temporarily swap `F` and `T` via `EXG F,T` to avoid corrupting the `FT` pointer.
+Loading or storing a full 16-bit register pair through `FT` is also synthesized, and costs more than through a general pair: the native stepped bytes step general pairs, so `FT` has to be *lent* to the data pair. `EXG FT,R16` hands the pointer to `R16` and parks the data in the hub, the two native stepped accesses run through the borrowed pointer, and `EXG FT,R16` returns the stepped pointer and the loaded word (a store keeps its value in `R16` across the swap).
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
@@ -2117,19 +2137,21 @@ Loading or storing a full 16-bit register pair through `FT` also uses synthesize
 | `LD (-FT),DE` | F/T/D/E - FT/DE | F/T | FT |
 | `LD (-FT),HL` | F/T/H/L - FT/HL | F/T | FT |
 
-**Expansions (for BC/DE/HL through FT indirect;** `low` / `high` are the pair's byte halves; a stepped access advances FT by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access)**):**
-- `LD R16, (FT)` → `LD low, (FT+)` / `LD high, (FT)` / `ADD FT, -1`
-- `LD (FT), R16` → `LD (FT+), low` / `LD (FT), high` / `ADD FT, -1`
-- `LD R16, (FT+)` → `LD low, (FT+)` / `LD high, (FT+)`
-- `LD (FT+), R16` → `LD (FT+), low` / `LD (FT+), high`
-- `LD R16, (-FT)` → `ADD FT, -2` / `LD low, (FT+)` / `LD high, (FT)` / `ADD FT, -1`
-- `LD (-FT), R16` → `ADD FT, -2` / `LD (FT+), low` / `LD (FT), high` / `ADD FT, -1`
+**Expansions (for BC/DE/HL through FT indirect;** a stepped access advances the borrowed pointer by 2 — see [width rule](#post-increment-and-pre-decrement-memory-access)**):**
+- `LD R16, (FT+)` → `EXG FT,R16` / `LD T, (R16+)` / `LD F, (R16+)` / `EXG FT,R16`
+- `LD (FT+), R16` → `EXG FT,R16` / `LD (R16+), T` / `LD (R16+), F` / `EXG FT,R16`
+- `LD R16, (FT)` → `EXG FT,R16` / `LD T, (R16+)` / `LD F, (R16+)` / `EXG FT,R16` / `ADD FT, -2`
+- `LD (FT), R16` → `EXG FT,R16` / `LD (R16+), T` / `LD (R16+), F` / `EXG FT,R16` / `ADD FT, -2`
+- `LD R16, (-FT)` → `ADD FT, -2` / `EXG FT,R16` / `LD T, (R16+)` / `LD F, (R16+)` / `EXG FT,R16` / `ADD FT, -2`
+- `LD (-FT), R16` → `ADD FT, -2` / `EXG FT,R16` / `LD (R16+), T` / `LD (R16+), F` / `EXG FT,R16` / `ADD FT, -2`
 
-Each byte step uses the native stepped-byte opcode (`LD R8,(FT+)` / `LD (FT+),R8`); the low byte is always accessed first (little-endian). Only the `ADD FT,±N` pointer adjustment touches the ALU, so the flags are left untouched.
+The low byte is always accessed first (little-endian): `T` carries it, `F` the high byte. Only the `ADD FT,±2` pointer adjustments touch the ALU, so the flags are left untouched.
 
 #### 8-bit Memory Access through FT with Post-increment/Pre-decrement
 
-The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer without corrupting it — unlike `LD T, (FT)` which overwrites T. Their **post-increment forms are native** — `LD R8,(FT+)` (`$1A-$1F`) and `LD (FT+),R8` (`$12-$17`) advance FT by 1 in hardware. Their **pre-decrement forms are synthesized** by prepending `ADD FT, -1` (there is no native pre-decrement byte opcode). `F` is excluded because `LD F, (FT)` destroys the FT pointer (its post-increment form synthesizes as `LD F,(FT)` / `ADD FT,1`), and `T` is covered by the [Post-increment and Pre-decrement Memory Access](#post-increment-and-pre-decrement-memory-access) section above.
+The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer without corrupting it. The stepped byte block steps the **general pairs**, not `FT`, so **every stepped access through `FT` is synthesized**: post-increment by appending `ADD FT, 1` to the plain access, pre-decrement by prepending `ADD FT, -1`.
+
+The hub bytes are the exception in both directions. A load of `F` or `T` through `FT` writes the half of the very pointer it reads, so no step can follow it; a store of `F` or `T` through `FT` has no plain form to step from at all (`LD (FT),F` and `LD (FT),T` are not native). `LD F,(FT+)`, `LD T,(FT+)`, `LD (FT+),F`, `LD (FT+),T` — and the same four with `(-FT)` — are therefore operand errors. Reach the byte through a general pair instead, where the hub-byte step is a single native instruction.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
@@ -2166,45 +2188,41 @@ The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit regis
 
 #### LIO with Post-increment/Pre-decrement
 
-Supported for any 16-bit register pair (`FT`, `BC`, `DE`, `HL`).
+Plain byte accesses are supported for any 16-bit register pair (`FT`, `BC`, `DE`, `HL`); stepped forms — byte and word — exist only through a general pair. The `IO` access-type signal is asserted through each native step.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
-| `LIO T,(FT+)` | F/T - FT | F/T | FT |
 | `LIO T,(BC+)` | B/C - BC | T/B/C | FT/BC |
 | `LIO T,(DE+)` | D/E - DE | T/D/E | FT/DE |
 | `LIO T,(HL+)` | H/L - HL | T/H/L | FT/HL |
-| `LIO (FT+),T` | F/T - FT | F/T | FT |
 | `LIO (BC+),T` | T/B/C - FT/BC | B/C | BC |
 | `LIO (DE+),T` | T/D/E - FT/DE | D/E | DE |
 | `LIO (HL+),T` | T/H/L - FT/HL | H/L | HL |
-| `LIO T,(-FT)` | F/T - FT | F/T | FT |
 | `LIO T,(-BC)` | B/C - BC | T/B/C | FT/BC |
 | `LIO T,(-DE)` | D/E - DE | T/D/E | FT/DE |
 | `LIO T,(-HL)` | H/L - HL | T/H/L | FT/HL |
-| `LIO (-FT),T` | F/T - FT | F/T | FT |
-| `LIO (-BC),T` | B/C - BC | B/C | BC |
-| `LIO (-DE),T` | T/D/E - FT/DE | D/E | DE |
-| `LIO (-HL),T` | T/H/L - FT/HL | H/L | HL |
+| `LIO (-BC),T` | T/B/C - BC | B/C | BC |
+| `LIO (-DE),T` | T/D/E - DE | D/E | DE |
+| `LIO (-HL),T` | T/H/L - HL | H/L | HL |
 
-**Expansions:** `LIO` follows the same expansion pattern as the corresponding `LD` form (above): replace `LD` with `LIO` in each line. The `IO` access-type signal is asserted through each native step.
+**Byte expansions** are the plain I/O access plus the pointer step: `LIO T, (R16+)` → `LIO T, (R16)` / `ADD R16, 1`; `LIO (R16+), T` → `LIO (R16), T` / `ADD R16, 1`; `LIO T, (-R16)` → `ADD R16, -1` / `LIO T, (R16)`; `LIO (-R16), T` → `ADD R16, -1` / `LIO (R16), T`. A stepped byte form through `FT` (`LIO T,(FT+)`, `LIO T,(-FT)`, …) is an operand error: the load writes the half of the pointer it would step, exactly as with `LD`.
+
+**Word forms differ from `LD`.** There is no native stepped I/O opcode, so a full-word `LIO` cannot borrow the pointer through `EXG FT,R16` and run stepped bytes: it walks the pair pointer with two single-byte I/O accesses, an `EXG F,T` between them (which also preserves `FT` across a store), and explicit `ADD`s — 6 instructions plain or post-increment, 7 pre-decrement. Word forms exist only through a **general pair** (`BC`/`DE`/`HL`); a word form through `FT` is an operand error. The `IO` access-type signal is asserted through each native step.
 
 #### LCO with Post-increment/Pre-decrement
 
-Supported for any 16-bit register pair (`FT`, `BC`, `DE`, `HL`). `LCO` is load-only (no store form).
+Plain byte accesses are supported for any 16-bit register pair (`FT`, `BC`, `DE`, `HL`); stepped forms — byte and word — exist only through a general pair. `LCO` is load-only (no store form), so `LCO (R16),FT` and its stepped forms are operand errors.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
-| `LCO T,(FT+)` | F/T - FT | F/T | FT |
 | `LCO T,(BC+)` | B/C - BC | T/B/C | FT/BC |
 | `LCO T,(DE+)` | D/E - DE | T/D/E | FT/DE |
 | `LCO T,(HL+)` | H/L - HL | T/H/L | FT/HL |
-| `LCO T,(-FT)` | F/T - FT | F/T | FT |
 | `LCO T,(-BC)` | B/C - BC | T/B/C | FT/BC |
 | `LCO T,(-DE)` | D/E - DE | T/D/E | FT/DE |
 | `LCO T,(-HL)` | H/L - HL | T/H/L | FT/HL |
 
-**Expansions:** load-only subset of the `LD` pattern (above): `LCO T, (R16+)` → `LCO T, (R16)` / `ADD R16, 1`; `LCO T, (-R16)` → `ADD R16, -1` / `LCO T, (R16)`. The `CODE` access-type signal is asserted through each native step.
+**Expansions:** the byte forms are the plain access plus the pointer step — `LCO T, (R16+)` → `LCO T, (R16)` / `ADD R16, 1`; `LCO T, (-R16)` → `ADD R16, -1` / `LCO T, (R16)`; a stepped byte through `FT` is an operand error. The word load forms follow the `LIO` word pattern (two single-byte accesses, an `EXG F,T` between them, explicit `ADD`s: 6 instructions plain or post-increment, 7 pre-decrement). The `CODE` access-type signal is asserted through each native step.
 
 #### Multi-register Stack Operations
 
@@ -2389,6 +2407,10 @@ This combines three idioms — DJ jump-to-end, H/L as counter, and `INST/CC` con
 ### Pointer-Based Subranges
 
 For routines that walk a byte array, represent subranges as pointer pairs (`start`, `end`) rather than base-plus-index. This avoids the repeated `FT = base + index` address computations required by the T/FT hub and keeps the inner loop compact. Recursive divide-and-conquer algorithms naturally accept pointer bounds, which also simplifies parameter passing.
+
+### Stepped Byte Walks: Keep the Cursor in BC/DE/HL
+
+The stepped byte block steps the *general* pairs in hardware, so a byte walk through `BC`, `DE` or `HL` is one instruction per byte (`ld t,(bc+)`, 4 cycles), and a hub-byte word walk is two (`ld ft,(bc+)`). Through `FT` the same byte step costs two instructions (`ld b,(ft)` / `add ft,1`), a word costs four (the `EXG FT,R16` borrow dance), and the hub bytes cannot be stepped through `FT` at all. Keep the cursor in a callee-saved pair while walking and let the hub carry the value being moved; if a routine receives its pointer in `FT`, `exg ft,bc` hands it to a pair for one instruction (and `exg ft,bc` again hands it back, stepped). See [Post-increment and Pre-decrement Memory Access](#post-increment-and-pre-decrement-memory-access).
 
 ### SWAP FT as Dual Accumulator
 
