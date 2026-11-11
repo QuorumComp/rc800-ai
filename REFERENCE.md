@@ -155,6 +155,7 @@ main:
 - Pre-decrement: `(-FT)`, `(-BC)`, `(-DE)`, `(-HL)` — moves the register back by the access width before the access
 - Store: `LD (R16), T` or `LD (R16+), T`
 - Load: `LD T, (R16)` or `LD T, (R16+)`
+- Of those, only the post-increment forms over `BC`/`DE`/`HL` moving a hub byte (`LD T,(R16+)`, `LD (R16+),T`, and the `F` pair) are single native instructions; pre-decrement, any step through `FT`, and every 16-bit stepped access are synthesized expansions. A stepped access through `FT` cannot move a hub byte at all: `T` and `F` are halves of the pointer being stepped, so `LD T,(FT+)`, `LD F,(FT+)`, `LD (FT+),T` and `LD (FT+),F` are operand errors ([stepped access](#post-increment-and-pre-decrement-memory-access), [FT pointer](#8-bit-memory-access-through-ft-with-post-incrementpre-decrement))
 
 ### I/O and Code Access
 
