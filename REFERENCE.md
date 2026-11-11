@@ -71,7 +71,7 @@ A few common operations break this rule: `ADD R8, i8`, `CMP R8, i8`, and `LD R8,
 | Pointer math | `ADD FT,BC` / `ADD BC,1` | FT/BC = new address |
 | Memory via FT | `LD T,(FT)` / `LD (FT),B` … `LD (FT),L` | byte ↔ memory[FT] |
 
-**Flags:** Only `CMP` and `TST` set the F register. Arithmetic, bitwise, load, store, and move instructions do not update flags. There is no implicit flag setting on this architecture.
+**Flags:** Only `CMP` and `TST` set the F register. Arithmetic, bitwise, load, store, and move instructions do not update flags *implicitly* — there is no implicit flag setting on this architecture. `F` is nonetheless an ordinary writable byte (the high half of `FT`), so anything that writes it replaces the condition codes with the value written: `LD F,(R16+)`, `LD FT,(R16)`, `EXT`, and the flag constants. Do not read "loads do not update flags" as "loads through `F` preserve them".
 
 **Flow control:**
 
@@ -2111,7 +2111,7 @@ Loading or storing a full 16-bit register pair through a non-FT pointer requires
 - `LD FT, (-R16)` → `ADD R16, -2` / `LD T, (R16+)` / `LD F, (R16+)` / `ADD R16, -2`
 - `LD (-R16), FT` → `ADD R16, -2` / `LD (R16+), T` / `LD (R16+), F` / `ADD R16, -2`
 
-The hub halves carry the word: `T` takes the low byte and `F` the high byte, each by a native stepped byte access. Only the `ADD R16,-2` pointer walks touch the ALU, and `ADD` does not write the condition flags (only `CMP` does), so these expansions leave them untouched.
+The hub halves carry the word: `T` takes the low byte and `F` the high byte, each by a native stepped byte access. Only the `ADD R16,-2` pointer walks touch the ALU, and `ADD` does not write the condition codes (only `CMP` and `TST` do) — but the access itself does: the word lands in `FT`, whose high half *is* `F`, so every 16-bit load or store through a pointer **replaces the condition codes**. Keep a test on the far side of such an access, or re-test.
 
 #### 16-bit Memory Loads/Stores through FT
 
