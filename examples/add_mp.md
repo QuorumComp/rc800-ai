@@ -9,7 +9,7 @@ using 16-bit `ADD FT` to propagate the carry through F.
 
 | Register | Role | Rationale |
 |----------|------|-----------|
-| BC | Pointer to destination | In-out; `LD (BC),T` stores the sum, `ADD BC,1` advances it |
+| BC | Pointer to destination | In-out; `LD (BC+),T` stores the sum and advances it in one instruction |
 | DE | Pointer to source | In-out; post-increment `(de+)` advances through source |
 | FT | 16-bit accumulator | Caller-saved; reused for each byte's carry/sum pair |
 | H | Loop counter | Register value; HL is pushed/popped for the return address |
@@ -24,9 +24,10 @@ HL stack and restored at the end.
 The destination pointer arrives in BC and is the same as the result pointer. The
 function reads each destination byte through `LD T,(BC+)`, computes the sum with
 the corresponding source byte and the running carry, restores the original
-destination pointer, and writes the sum back through `LD (BC),T` followed by
-`ADD BC,1`. The sum byte is stored directly from T, so it never needs to be
-parked in another register.
+destination pointer, and writes the sum back through `LD (BC+),T` — the native
+stepped store, which leaves the destination pointer on the next byte for the
+following iteration. The sum byte is stored directly from T, so it never needs to
+be parked in another register.
 
 Inside the loop, BC and DE are temporarily repurposed as the zero-extended
 scratch operands `$00:src_i` and `$00:carry_in`. The destination pointer is saved
@@ -106,8 +107,7 @@ add_mp:
         ; and route the carry-out (in F) into L for the next byte.
         pop     de              ; restore advanced source pointer
         pop     bc              ; restore original destination pointer
-        ld      (bc),t          ; store sum_i back to destination
-        add     bc,1            ; advance destination pointer
+        ld      (bc+),t         ; store sum_i and advance (native stepped store)
 
         ld      t,f             ; T = carry_out
         ld      l,t             ; L = carry_out  ->  carry-in for next byte

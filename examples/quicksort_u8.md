@@ -157,7 +157,7 @@ partition_u8:
         ld      t,b             ; T = pivot value
         ld      (hl),t          ; arr[swap_idx] = pivot
         pop     ft              ; T = old arr[swap_idx]
-        ld      (de),t          ; arr[pivot_addr] = old arr[swap_idx]
+        ld      (de+),t         ; arr[pivot_addr] = old arr[swap_idx] (pointer is dead, so the step is free)
 
         ; Return pivot position = swap_idx = HL - base
         ld      ft,hl           ; FT = swap address
@@ -167,3 +167,15 @@ partition_u8:
         pop     hl/de/bc
         j       (hl)
 ```
+
+### Note on the plain pair accesses
+
+The partition loop reads and writes through the scan pointer `DE` and the swap
+pointer `HL` with plain (non-stepping) accesses, because each pointer advances
+once per iteration on *both* the swap and the no-swap path — stepping at the
+access itself would leave the skipped path one byte short. A plain pair access
+is synthesized since 2026-11-12 (the native step plus `ADD R16,-1`, two
+instructions and three bytes), so this loop pays two instructions per such
+access; the one place a pointer is dead after the access — writing the old pivot
+slot in `.place_pivot` — takes the native step instead. See
+[Post-increment Memory Access](../REFERENCE.md#post-increment-memory-access).

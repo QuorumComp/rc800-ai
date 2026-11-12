@@ -70,3 +70,15 @@ bubble_sort_u8:
         pop     hl/de/bc
         j       (hl)
 ```
+
+### Note on the plain pair accesses
+
+The inner loop reads `arr[j+1]` with `LD T,(DE)` and leaves the swap's second
+byte with `LD (DE),T`. Both are plain (non-stepping) accesses through a general
+pair, which since 2026-11-12 are **synthesized**: the assembler emits the native
+step plus `ADD DE,-1`, so each costs two instructions and three bytes. They are
+the right shape here anyway — the compare needs the pointer parked on `arr[j+1]`
+on both the swap and the no-swap path, so a stepped access would have to be
+walked back regardless. Where a pointer is allowed to move, prefer the native
+step (`LD T,(DE+)` / `LD (DE+),T`): one instruction instead of two. See
+[Post-increment Memory Access](../REFERENCE.md#post-increment-memory-access).
