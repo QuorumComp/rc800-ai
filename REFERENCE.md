@@ -1426,7 +1426,7 @@ Load T from data memory at address in FT. The only plain byte access that is a s
 ```
 T <- Data[FT]
 ```
-Opcode: `00000100` ($04)
+Opcode: `00101001` ($29) — the `r=1` cell of the `LD R8,(FT)` row below, which names `T`. It held `$04` until 2026-11-12, when the plain pair accesses left the encoding; `$04` is an illegal opcode now, so a stale binary faults rather than silently skipping the load.
 
 The plain load through a general pair — `LD T,(BC)`, `LD T,(DE)`, `LD T,(HL)` — is still accepted source syntax but is **synthesized** as `LD T,(R16+)` / `ADD R16,-1` (2 instructions, 3 bytes). The encodings those loads used to own (`$05–$07`) were retired on 2026-11-12 and are illegal opcodes: they take the illegal-instruction fault.
 
@@ -1435,14 +1435,14 @@ Store T to data memory at address in R16. **Synthesized** as `LD (R16+),T` / `AD
 ```
 Data[R16] <- T
 ```
-The encodings this store used to own (`$01–$03`) were retired on 2026-11-12 and are illegal opcodes; `$00` is NOP. There is no plain store of a hub byte through `FT` at all — `LD (FT),T` and `LD (FT),F` are operand errors; store an 8-bit register with `LD (FT),R8` instead.
+The encodings this store used to own (`$01–$03`) were retired on 2026-11-12 and are illegal opcodes; `$00` is NOP and `$04` is one of the holes left beside it. There is no plain store of a hub byte through `FT` at all — `LD (FT),T` and `LD (FT),F` are operand errors; store an 8-bit register with `LD (FT),R8` instead.
 
 #### LD R8, (FT)
 Load 8-bit register from data memory at address in FT.
 ```
 R8 <- Data[FT]
 ```
-Opcode: `00101rrr` (r=1 invalid)
+Opcode: `00101rrr` — total since 2026-11-12: `r=0` is `F`, `r=1` is `T` ($29), `r=2…7` are `B C D E H L`
 
 #### LD (FT), R8
 Store 8-bit register to data memory at address in FT.
@@ -2054,7 +2054,7 @@ A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native
 | `LD (DE+),F` | F/D/E - FT/DE | D/E | DE |
 | `LD (HL+),F` | F/H/L - FT/HL | H/L | HL |
 
-**A plain byte access through a general pair is synthesized.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$05–$07` and `$01–$03` are illegal opcodes that take the illegal-instruction fault — and the assembler expands the source syntax as the native step plus a walk back:
+**A plain byte access through a general pair is synthesized.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$01–$07` are illegal opcodes that take the illegal-instruction fault (`LD T,(FT)` moved out of `$04` to `$29` the same day, so the whole `$00` row except NOP is holes) — and the assembler expands the source syntax as the native step plus a walk back:
 
 - `LD T, (R16)` → `LD T, (R16+)` / `ADD R16, -1`
 - `LD (R16), T` → `LD (R16+), T` / `ADD R16, -1`
@@ -2451,7 +2451,7 @@ The `LD R8,(FT)` instruction family loads a byte from memory at the address in F
         add     ft,1            ; advance for next use
 ```
 
-Load into T is also supported (`LD T,(FT)`) but overwrites the low byte of FT; use it only when the pointer is no longer needed or has been saved. For the full list of available destinations, see the `LD R8,(FT)` rows in the Native Instruction Table.
+Load into T is also supported (`LD T,(FT)`, `$29`) but overwrites the low byte of FT; use it only when the pointer is no longer needed or has been saved. It is not a separate encoding any more: `T` is the `r=1` destination of the same row. For the full list of available destinations, see the `LD R8,(FT)` rows in the Native Instruction Table.
 
 ### Anti-Patterns: Do and Don't
 
