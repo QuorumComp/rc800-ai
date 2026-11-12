@@ -118,7 +118,7 @@ partition_u8:
         add     ft,de           ; FT = pivot address
 
         ; Load pivot value into B (B is free once BC is restored from stack)
-        ld      b,(ft)          ; B = pivot value (native LD R8,(FT); avoids clobbering T)
+        ld      b,(ft)          ; B = pivot value (LD R8,(FT): synthesized step + rewind; avoids clobbering T)
 
         ; Restore count and set up DJ loop counter
         pop     ft              ; FT = count
