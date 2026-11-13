@@ -147,13 +147,13 @@ main:
 - Post-increment: `(FT+)`, `(BC+)`, `(DE+)`, `(HL+)` — advances the register by the access width after the access (8-bit → 1, 16-bit → 2)
 - Store: `LD (R16), T` or `LD (R16+), T`
 - Load: `LD T, (R16)` or `LD T, (R16+)`
-- Single native byte accesses are: the post-increment forms over `BC`/`DE`/`HL` moving a hub byte (`LD T,(R16+)`, `LD (R16+),T`, and the `F` pair); the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`, since 2026-11-12); and the two plain hub-byte loads `LD F,(FT)` (`$08`) and `LD T,(FT)` (`$09`), which cannot step because their data byte is a half of the pointer. Every **plain** byte access through a general pair or through `FT` is synthesized as the native step plus a walk back (`LD T,(BC)` = `LD T,(BC+)` / `ADD BC,-1`; `LD B,(FT)` = `LD B,(FT+)` / `ADD FT,-1`); the pre-decrement family was retired and `(-R16)` / `(-FT)` are operand errors. Every 16-bit stepped access is synthesized too. A stepped access through `FT` cannot move a hub byte at all: `T` and `F` are halves of the pointer being stepped, so `LD T,(FT+)`, `LD F,(FT+)`, `LD (FT+),T` and `LD (FT+),F` are operand errors ([stepped access](#post-increment-memory-access), [FT pointer](#8-bit-memory-access-through-ft-with-post-increment))
+- Single native byte accesses are: the post-increment forms over `BC`/`DE`/`HL` moving a hub byte (`LD T,(R16+)`, `LD (R16+),T`, and the `F` pair); the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`, since 2026-11-12); the stepped code-load and I/O byte rows (`LCO T,(R16+)` `$0D–$0F`, `LIO (R16+),T` `$31–$33`, `LIO T,(R16+)` `$35–$37`, since 2026-11-13); and the four no-step cells that cannot ride a stepping row — the plain hub-byte loads `LD F,(FT)` (`$28`) and `LD T,(FT)` (`$29`), and the FT exception cells `LCO T,(FT)` (`$0C`) and `LIO T,(FT)` (`$34`), whose loaded byte is `T`, a half of the pointer. Every **plain** byte access through a general pair, through `FT`, or via `LIO`/`LCO` is synthesized as the native step plus a walk back (`LD T,(BC)` = `LD T,(BC+)` / `ADD BC,-1`; `LD B,(FT)` = `LD B,(FT+)` / `ADD FT,-1`; `LIO (HL),T` = `LIO (HL+),T` / `ADD HL,-1`); the `(FT+)` spellings of the two exception cells synthesize as the cell plus `ADD FT,1`. The pre-decrement family was retired and `(-R16)` / `(-FT)` are operand errors. Every 16-bit stepped access is synthesized too. A stepped access through `FT` cannot move a hub byte at all: `T` and `F` are halves of the pointer being stepped, so `LD T,(FT+)`, `LD F,(FT+)`, `LD (FT+),T` and `LD (FT+),F` are operand errors ([stepped access](#post-increment-memory-access), [FT pointer](#8-bit-memory-access-through-ft-with-post-increment))
 
 ### I/O and Code Access
 
-- Store: `LIO (R16), T` — any 16-bit pair (FT, BC, DE, HL)
-- Load: `LIO T, (R16)` — any 16-bit pair
-- Synthesized addressing: `(R16+)` also supported for LIO and LCO
+- Store: `LIO (R16), T` or `LIO (R16+), T` — general pairs only (`BC`, `DE`, `HL`); there is no I/O store through `FT`
+- Load: `LIO T, (R16)` or `LIO T, (R16+)` — any 16-bit pair; `LCO T, (R16)` / `LCO T, (R16+)` work the same way through code space
+- The stepped byte spellings are native (one instruction); the plain pair spellings are synthesized as the stepped cell plus a walk back. `LCO` is load-only (no store form)
 
 ### Directives
 
@@ -1427,7 +1427,7 @@ Load T from data memory at address in FT. One of the two plain hub-byte loads �
 ```
 T <- Data[FT]
 ```
-Opcode: `00001001` ($09) since 2026-11-12 — it moved from `$29` (the `r=1` cell of the load row below) when that row gained the step, and from `$04` earlier the same day; both old cells are illegal opcodes now, so a stale binary faults rather than silently skipping the load. `LD F,(FT)` is the companion load, `$08` (`00001000`), writing `F`.
+Opcode: `00101001` ($29) since 2026-11-13 — the cell the `LIO T,(HL)` pair row left when that row gained the step. It lived at `$09` between 2026-11-12 and the lco-step swap, at `$29` briefly on 2026-11-12, and at `$04` before that; every old cell is an illegal opcode now, so a stale binary faults rather than silently skipping the load. `LD F,(FT)` is the companion load, `$28` (`00101000`), writing `F`.
 
 The plain load through a general pair — `LD T,(BC)`, `LD T,(DE)`, `LD T,(HL)` — is still accepted source syntax but is **synthesized** as `LD T,(R16+)` / `ADD R16,-1` (2 instructions, 3 bytes). The encodings those loads used to own (`$05–$07`) were retired on 2026-11-12 and are illegal opcodes: they take the illegal-instruction fault.
 
@@ -1444,7 +1444,7 @@ Load 8-bit register from data memory at address in FT, then advance FT by 1.
 R8 <- Data[FT]
 FT <- FT + 1
 ```
-Opcode: `00101rrr` — `r=2…7` are `B C D E H L`; `r=0`/`r=1` ($28/$29) are illegal: a hub byte cannot ride the pointer the step installs, so the hub-byte loads live at `$08`/`$09`. The plain source spelling `LD R8,(FT)` is **synthesized** as `LD R8,(FT+)` / `ADD FT,-1` (2 instructions, 3 bytes).
+Opcode: `00101rrr` — `r=2…7` are `B C D E H L`; `r=0`/`r=1` ($28/$29) are the plain hub-byte loads (`LD F,(FT)` / `LD T,(FT)`), kept out of the stepping row because a hub byte cannot ride the pointer the step installs. The plain source spelling `LD R8,(FT)` is **synthesized** as `LD R8,(FT+)` / `ADD FT,-1` (2 instructions, 3 bytes).
 
 #### LD (FT+), R8
 Store 8-bit register to data memory at address in FT, then advance FT by 1.
@@ -1455,25 +1455,28 @@ FT <- FT + 1
 Opcode: `00100rrr` — `r=2…7`; $20/$21 illegal, as above. The plain spelling `LD (FT),R8` is **synthesized** as `LD (FT+),R8` / `ADD FT,-1`.
 
 #### LIO T, (R16)
-Load T from I/O space at address in R16. Any 16-bit register pair (FT, BC, DE, HL) is valid.
+Load T from I/O space at address in R16. Any 16-bit register pair (FT, BC, DE, HL) is valid. The pair cells **step in place** since 2026-11-13 (lco-step); the FT cell is the exception — the loaded byte is `T`, a half of the very pointer — so `LIO T,(FT)` never steps.
 ```
 T <- IO[R16]
+R16 <- R16 + 1        (pairs only; FT unchanged)
 ```
-Opcode: `001101rr` ($3C–$3F)
+Opcodes: `001101rr` — `$34` is `LIO T,(FT)` (unchanged pointer), `$35–$37` are `BC`/`DE`/`HL` (each stepped). The plain source spellings `LIO T,(BC)` etc. are **synthesized** as the stepped cell plus `ADD R16,-1` (2 instructions, 3 bytes); the plain pair cells they used to own were retired on 2026-11-13. `LIO T,(FT+)` is synthesized as `LIO T,(FT)` / `ADD FT,1`.
 
 #### LIO (R16), T
-Store T to I/O space at address in R16. Valid through a general pair (BC, DE, HL); the `r=0` cell ($38) is `NOT F`, so there is no plain I/O store through `FT`.
+Store T to I/O space at address in R16. Valid through a general pair (BC, DE, HL); the `r=0` cell (`$30`) is `NOT F`, so there is no I/O store through `FT` at all. The cells **step in place** since 2026-11-13.
 ```
 IO[R16] <- T
+R16 <- R16 + 1
 ```
-Opcode: `001100rr` ($39–$3B)
+Opcodes: `001100rr` — `$31–$33` are `BC`/`DE`/`HL`, each stepped. The plain spelling `LIO (BC),T` is **synthesized** as `LIO (BC+),T` / `ADD BC,-1`.
 
 #### LCO T, (R16)
-Load T from code memory at address in R16. Asserts the CODE signal. Any 16-bit register pair (FT, BC, DE, HL) is valid.
+Load T from code memory at address in R16. Asserts the CODE signal. Any 16-bit register pair (FT, BC, DE, HL) is valid. The pair cells **step in place** since 2026-11-13 (lco-step); the FT cell is the same exception as `LIO T,(FT)` and never steps.
 ```
 T <- Code[R16]
+R16 <- R16 + 1        (pairs only; FT unchanged)
 ```
-Opcode: `000011rr` ($0C–$0F)
+Opcodes: `000011rr` — `$0C` is `LCO T,(FT)` (unchanged pointer), `$0D–$0F` are `BC`/`DE`/`HL` (each stepped). The plain pair spellings are **synthesized** as the stepped cell plus `ADD R16,-1`; `LCO T,(FT+)` is synthesized as `LCO T,(FT)` / `ADD FT,1`.
 
 #### LCR T, (C)
 Load T from configuration register indexed by C.
@@ -1675,14 +1678,14 @@ Enable external interrupts.
 ```
 IEF <- 1
 ```
-Opcode: `01101001` ($69) since 2026-11-12 — it moved from `$08` (now `LD F,(FT)`) to the retired self-form hole directly under `RETI`'s row neighbour; `DI` sits above it.
+Opcode: `01101001` ($69) since 2026-11-12 — it moved from `$08` (the interim home of `LD F,(FT)`, illegal since 2026-11-13) to the retired self-form hole directly under `RETI`'s row neighbour; `DI` sits above it.
 
 #### DI
 Disable external interrupts.
 ```
 IEF <- 0
 ```
-Opcode: `01100001` ($61) since 2026-11-12 — moved from `$09` (now `LD T,(FT)`), directly under `RETI`.
+Opcode: `01100001` ($61) since 2026-11-12 — moved from `$09` (the interim home of `LD T,(FT)`, illegal since 2026-11-13), directly under `RETI`.
 
 #### RETI
 Return from interrupt.
@@ -2057,14 +2060,16 @@ A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native
 | `LD (DE+),F` | F/D/E - FT/DE | D/E | DE |
 | `LD (HL+),F` | F/H/L - FT/HL | H/L | HL |
 
-**A plain byte access is synthesized — through a general pair and through `FT` alike.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$01–$07` are illegal opcodes that take the illegal-instruction fault (`LD T,(FT)` moved out of `$04` to `$29` the same day, so the whole `$00` row except NOP is holes) — and when the FT byte rows gained the step that same day the plain FT forms retired with them. The assembler expands the source syntax as the native step plus a walk back:
+**A plain byte access is synthesized — through a general pair, through `FT`, and via `LIO`/`LCO` alike.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$01–$07` are illegal opcodes that take the illegal-instruction fault (`LD T,(FT)` moved out of `$04` to `$29` the same day, so the whole `$00` row except NOP is holes) — and when the FT byte rows gained the step that same day the plain FT forms retired with them. On 2026-11-13 (lco-step) the code-load and I/O byte rows converted in place too, so the plain `LIO`/`LCO` pair spellings retired with them; the hub loads took up residence at the cells they left (`$28`/`$29`), and the interim `$08`/`$09` joined the illegals. The assembler expands the source syntax as the native step plus a walk back:
 
 - `LD T, (R16)` → `LD T, (R16+)` / `ADD R16, -1`
 - `LD (R16), T` → `LD (R16+), T` / `ADD R16, -1`
 - `LD R8, (FT)` → `LD R8, (FT+)` / `ADD FT, -1`
 - `LD (FT), R8` → `LD (FT+), R8` / `ADD FT, -1`
+- `LIO (R16), T` / `LIO T, (R16)` / `LCO T, (R16)` → the stepped cell / `ADD R16, -1`
+- `LCO T, (FT+)` / `LIO T, (FT+)` → `LCO T, (FT)` / `ADD FT, 1` — the exception cells do not step, so the walk *forward* is synthesized
 
-That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only the two hub-byte loads keep a plain byte access in one instruction (`LD F,(FT)` at `$08`, `LD T,(FT)` at `$09`); a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes the flags: only `CMP` and `TST` write `F` implicitly — but an access that *moves* `F` replaces them by definition.
+That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only six kinds of byte access stay a single instruction: the four no-step cells (the hub-byte loads `LD F,(FT)` at `$28` and `LD T,(FT)` at `$29`, the FT exception cells `LCO T,(FT)` at `$0C` and `LIO T,(FT)` at `$34`) and the stepped forms themselves; a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes the flags: only `CMP` and `TST` write `F` implicitly — but an access that *moves* `F` replaces them by definition.
 
 #### 16-bit Memory Loads/Stores through R16
 
@@ -2158,9 +2163,9 @@ Plain byte accesses are supported for any 16-bit register pair (`FT`, `BC`, `DE`
 | `LIO (DE+),T` | T/D/E - FT/DE | D/E | DE |
 | `LIO (HL+),T` | T/H/L - FT/HL | H/L | HL |
 
-**Byte expansions** are the plain I/O access plus the pointer step: `LIO T, (R16+)` → `LIO T, (R16)` / `ADD R16, 1`; `LIO (R16+), T` → `LIO (R16), T` / `ADD R16, 1`. A stepped byte form through `FT` (`LIO T,(FT+)`, …) is an operand error: the load writes the half of the pointer it would step, exactly as with `LD`.
+**Byte cells are native and stepped** since 2026-11-13 (lco-step): `LIO T,(BC+)` is `$35`, `LIO (BC+),T` is `$31`, and so on — the plain spellings are the synthesized ones (stepped cell plus `ADD R16,-1`). The exception is `LIO T,(FT)` (`$34`): the load writes the half of the pointer it would step, exactly as with `LD`, so that cell never steps and `LIO T,(FT+)` synthesizes as `LIO T,(FT)` / `ADD FT,1`. There is no I/O store through `FT` in any shape.
 
-**Word forms differ from `LD`.** There is no native stepped I/O opcode, so a full-word `LIO` cannot borrow the pointer through `EXG FT,R16` and run stepped bytes: it walks the pair pointer with two single-byte I/O accesses, an `EXG F,T` between them (which also preserves `FT` across a store), and explicit `ADD`s — 6 instructions, plain or post-increment. Word forms exist only through a **general pair** (`BC`/`DE`/`HL`); a word form through `FT` is an operand error. The `IO` access-type signal is asserted through each native step.
+**Word forms differ from `LD`.** The word is two native stepped byte-I/O accesses through the pair pointer, low byte first, with an `EXG F,T` between them (which also preserves `FT` across a store): 4 instructions post-increment, 5 plain (the plain form walks the pointer back with `ADD R16,-2`). Word forms exist only through a **general pair** (`BC`/`DE`/`HL`); a word form through `FT` is an operand error. The `IO` access-type signal is asserted through each native step.
 
 #### LCO with Post-increment
 
@@ -2172,7 +2177,7 @@ Plain byte accesses are supported for any 16-bit register pair (`FT`, `BC`, `DE`
 | `LCO T,(DE+)` | D/E - DE | T/D/E | FT/DE |
 | `LCO T,(HL+)` | H/L - HL | T/H/L | FT/HL |
 
-**Expansions:** the byte forms are the plain access plus the pointer step — `LCO T, (R16+)` → `LCO T, (R16)` / `ADD R16, 1`; a stepped byte through `FT` is an operand error. The word load forms follow the `LIO` word pattern (two single-byte accesses, an `EXG F,T` between them, explicit `ADD`s: 6 instructions, plain or post-increment). The `CODE` access-type signal is asserted through each native step.
+**The byte cell is native and stepped** since 2026-11-13 (lco-step): `LCO T,(BC+)` is `$0D`, `LCO T,(DE+)` is `$0E`, `LCO T,(HL+)` is `$0F`; the plain spellings are synthesized (stepped cell plus `ADD R16,-1`). `LCO T,(FT)` (`$0C`) is the same FT exception as `LIO T,(FT)` — the loaded byte is `T`, half of the pointer — so it never steps, and `LCO T,(FT+)` synthesizes as `LCO T,(FT)` / `ADD FT,1`. The word load forms follow the `LIO` word pattern (two native stepped byte accesses, an `EXG F,T` between them: 4 instructions post-increment, 5 plain). The `CODE` access-type signal is asserted through each native step.
 
 #### Multi-register Stack Operations
 
@@ -2454,7 +2459,7 @@ The stepped FT forms `LD R8,(FT+)` and `LD (FT+),R8` (native, one byte each sinc
         ld      c,(ft+)         ; C = mem[FT],  FT = FT + 2
 ```
 
-The plain spellings `LD R8,(FT)` / `LD (FT),R8` survive as source syntax but are **synthesized** (stepped access plus `ADD FT,-1`, 3 bytes) — reach for them only when the pointer genuinely must stand still; when it must survive *and* you want one instruction, read through a general pair instead and accept its synthesized plain form, or rewind explicitly. Loading into T (`LD T,(FT)`, `$09`) or F (`LD F,(FT)`, `$08`) is the plain hub-byte load: single instruction, FT unchanged as a stored value — but writing T or F rewrites that half of FT, so the pointer pair is destroyed either way. For the full list of destinations, see the `LD R8,(FT+)` rows in the Native Instruction Table.
+The plain spellings `LD R8,(FT)` / `LD (FT),R8` survive as source syntax but are **synthesized** (stepped access plus `ADD FT,-1`, 3 bytes) — reach for them only when the pointer genuinely must stand still; when it must survive *and* you want one instruction, read through a general pair instead and accept its synthesized plain form, or rewind explicitly. Loading into T (`LD T,(FT)`, `$29`) or F (`LD F,(FT)`, `$28`) is the plain hub-byte load: single instruction, FT unchanged as a stored value — but writing T or F rewrites that half of FT, so the pointer pair is destroyed either way. For the full list of destinations, see the `LD R8,(FT+)` rows in the Native Instruction Table.
 
 ### Anti-Patterns: Do and Don't
 
