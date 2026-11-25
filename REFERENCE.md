@@ -18,7 +18,7 @@ What makes it unusual:
 
 - **Four independent register stacks** — BC, DE, HL, and FT each have their own 256-word on-chip stack. Push and pop any register in any order; there is no shared stack to corrupt.
 - **T/FT hub architecture** — all data flows through T (8-bit) or FT (16-bit). This sounds restrictive but simplifies the instruction set and makes register clobbering obvious.
-- **Synthesized instructions** — the assembler fills gaps in the native instruction set (16-bit immediates, post-increment addressing, conditional execution) with safe, side-effect-free expansions.
+- **Synthesized instructions** — `motorrc8` fills gaps in the native instruction set (16-bit immediates, post-increment addressing, conditional execution) with safe, side-effect-free expansions.
 
 This document covers everything from writing your first instruction to understanding the full instruction set. Start with [Quick Start](#quick-start) to get coding, then refer to later sections as needed.
 
@@ -93,7 +93,7 @@ Any 16-bit pair can hold an address. The cheapest way to walk one is the byte st
         ld      t,(bc+)         ; T = second byte, BC points to third
 ```
 
-The plain spelling `ld t,(bc)` is still accepted and means "read without moving": the assembler expands it to the stepped load plus a walk back (`ld t,(bc+)` / `add bc,-1`), two instructions where the step is one. Use it where the pointer must stay put, and `(bc+)` wherever the walk continues.
+The plain spelling `ld t,(bc)` is still accepted and means "read without moving": `motorrc8` expands it to the stepped load plus a walk back (`ld t,(bc+)` / `add bc,-1`), two instructions where the step is one. Use it where the pointer must stay put, and `(bc+)` wherever the walk continues.
 
 FT is also a pointer — and unlike BC/DE/HL, it can do 16-bit arithmetic directly:
 
@@ -187,7 +187,7 @@ The 8-bit opcode space limits the number of available addressing modes. An instr
 
 To work with 16-bit values, the programmer must either:
 - Load the value into a register first using separate byte loads, then use the register in the target instruction.
-- Use a **synthesized instruction**, which the assembler expands into a sequence of native instructions that produces the intended result.
+- Use a **synthesized instruction**, which `motorrc8` expands into a sequence of native instructions that produces the intended result.
 
 Synthesized instructions have no side effects beyond their documented result — they do not modify flags, alter registers, or change state in any way other than the intended outcome.
 
@@ -337,7 +337,7 @@ On a machine with independent registers, writing `C` would not affect `BC`. On t
 
 - `LD T, (BC)` reads from memory into `T`. Because `T` is the low byte of `FT`, the `FT` pair is no longer meaningful as a 16-bit value. `F` itself is not modified, but any live 16-bit value in `FT` is destroyed.
 - `ADD B, i8` modifies `B`, which is the high byte of `BC`. The `BC` pair is now partially corrupted.
-- `PUSH BC` saves both `B` and `C`, but may also use `FT` internally if the assembler synthesizes the instruction.
+- `PUSH BC` saves both `B` and `C`, but may also use `FT` internally if `motorrc8` synthesizes the instruction.
 
 **Rule of thumb**: every instruction that writes an 8-bit register clobbers the containing 16-bit pair as a whole. The other byte of the pair keeps its old value, but the 16-bit value is no longer meaningful. Check the [Native Instruction Table](#native-instruction-table) to see which 16-bit pairs are affected by each instruction; the Clobbers column lists the parent pair for every written 8-bit register.
 
@@ -361,14 +361,14 @@ Separating **Writes** (actual byte modifications) from **Clobbers** (parent-pair
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
-| `LIO T,(BC)` | `B/C - BC` | T | FT |
+| `LD T,(FT)` | `F/T - FT` | T | FT |
 
 **Reading this row:**
-- `Reads B/C - BC`: the instruction reads `B` and `C` (the pointer), and therefore the parent pair `BC`.
+- `Reads F/T - FT`: the instruction reads `F` and `T` (the pointer), and therefore the parent pair `FT`.
 - `Writes T`: the instruction writes only `T`.
 - `Clobbers FT`: because `T` is the low byte of `FT`, the 16-bit value of `FT` is no longer valid. The `F` register itself is **not** modified.
 
-The native data-memory loads have the same shape with their own pointer pair named in `Reads`: `LD T,(FT)` reads `F/T - FT`, and the stepped `LD T,(BC+)` reads `B/C - BC` and writes the stepped pair as well. The plain data load through a general pair, `LD T,(BC)`, is synthesized (`LD T,(BC+)` / `ADD BC,-1`), so its register effect is the stepped row's — but it is two instructions, not one.
+A stepped native data-memory load has the same shape with its pointer pair named in `Reads`: the stepped `LD T,(BC+)` reads `B/C - BC` and writes the stepped pair as well. The plain data load through a general pair, `LD T,(BC)`, is synthesized (`LD T,(BC+)` / `ADD BC,-1`), so its register effect is the stepped row's — but it is two instructions, not one.
 
 Another non-obvious example:
 
@@ -390,7 +390,7 @@ Another non-obvious example:
 | `TST R16` | `F` | `FT` |
 | `LD T,(FT)` | `T` | `FT` |
 | `LD F,(FT)` | `F` | `FT` |
-| `LD R8,(FT+)` | `R8` and `FT` | parent pair of `R8` |
+| `LD R8,(FT+)` | `R8` and `FT` | parent pair of `R8` and `FT` |
 | `LD T,(R16+)` | `T` and the stepped pair | `FT` and that pair |
 | `LD F,(R16+)` | `F` and the stepped pair | `FT` and that pair |
 | `ADD R8,I8` | `R8` | parent pair of `R8` |
@@ -1066,12 +1066,12 @@ f:
 
 ### Prologue/Epilogue Optimization
 
-Use register-list `PUSH`/`POP` forms in function prologues and epilogues (`PUSH BC/DE/HL`, `POP HL/DE/BC`, etc.). The assembler can choose compact synthesized sequences automatically.
+Use register-list `PUSH`/`POP` forms in function prologues and epilogues (`PUSH BC/DE/HL`, `POP HL/DE/BC`, etc.). `motorrc8` can choose compact synthesized sequences automatically.
 
 - `PUSHA`/`POPA` execute in the same time as a single-register `PUSH`/`POP`.
 - For procedures that do not return a value in FT, `PUSHA`/`POPA` is usually the fastest full-save prologue/epilogue.
 - Any save set can be expressed in at most two instructions: either individual pushes/pops (for 1-2 registers), or `PUSHA`/`POPA` plus one compensating `POP`/`PUSH` (for 3 registers).
-- This is why register-list syntax is preferred: it lets the assembler pick the best encoding or expansion strategy.
+- This is why register-list syntax is preferred: it lets `motorrc8` pick the best encoding or expansion strategy.
 
 **Functions with stack parameters** use a different prologue/epilogue. See [Stack Parameters](#stack-parameters) for details. The key difference: HL is not part of the standard `PUSH BC/DE/HL` save set — it is managed through the HL stack. The swap-pop variant never pushes HL; it preserves ret naturally between `SWAP HL` / `POP HL` pairs and discards the sacrificial slot with a final `POP HL` in the epilogue. The PICK variant pushes HL in the prologue to duplicate ret (shifting params to higher indices for `PICK`), then discards all remaining entries in the epilogue.
 
@@ -1139,7 +1139,7 @@ Opcode: `100111rr`
 
 #### ADD R16, i16
 Add immediate 16-bit value to 16-bit register.
-- **Synthesized** by assembler.
+- **Synthesized** by `motorrc8`.
 
 #### SUB T, R8
 Subtract 8-bit register from T.
@@ -1155,11 +1155,11 @@ FT <- FT - R16
 ```
 Opcode: `111110rr` (r=0 invalid)
 
-**`SUB R16,R16` is only native for FT.** There is no `SUB BC,DE`, `SUB DE,BC`, etc. The assembler synthesizes these forms as `EXG BC,FT` / `SUB FT,DE` / `EXG BC,FT` — the exchanges leave both FT and the source untouched. Hand-written, subtracting two non-FT 16-bit registers routes through FT: `LD FT,BC` / `SUB FT,DE` / `LD BC,FT`. Subtracting immediates from any 16-bit register (`SUB BC,s8`, `SUB DE,i16`) is synthesized via `ADD` with a negated immediate.
+**`SUB R16,R16` is only native for FT.** There is no `SUB BC,DE`, `SUB DE,BC`, etc. `motorrc8` synthesizes these forms as `EXG BC,FT` / `SUB FT,DE` / `EXG BC,FT` — the exchanges leave both FT and the source untouched. Hand-written, subtracting two non-FT 16-bit registers routes through FT: `LD FT,BC` / `SUB FT,DE` / `LD BC,FT`. Subtracting immediates from any 16-bit register (`SUB BC,s8`, `SUB DE,i16`) is synthesized via `ADD` with a negated immediate.
 
 #### SUB R8, i8 / SUB R16, s8 / SUB R16, i16
 Subtract immediate values.
-- **Synthesized** by assembler.
+- **Synthesized** by `motorrc8`.
 
 #### NEG T
 Negate T (two's complement).
@@ -1236,7 +1236,7 @@ Opcode: `00110000`
 
 #### NOT T / NOT FT
 One's complement.
-- **Synthesized** by assembler.
+- **Synthesized** by `motorrc8`.
 
 `NOT` for `B`, `C`, `D`, `E`, `H`, `L` is **not synthesized** — that expansion opened with the byte exchange through `T`, which is out of the instruction set. Spell it `LD T,B` / `XOR T,$FF` / `LD B,T`.
 
@@ -1356,7 +1356,7 @@ The syntax `LD T, R8` / `LD R8, T` may suggest symmetric register-to-register mo
 - `LD T, r8` = **"move to T"** (load T from a source register)
 - `LD r8, T` = **"move from T"** (store T into a destination register)
 
-This pattern is not limited to `LD` — it applies across the instruction set. Arithmetic instructions (`ADD`, `AND`, `OR`, `XOR`, `CMP`, etc.) always operate on `T` as the accumulator. When an instruction accepts two register operands, one is almost invariably `T` (8-bit) or `FT` (16-bit). Think of T/FT as the hub through which all register data flows, not as peers among equals. The assembler expands the missing non-hub ALU forms (`ADD B,D`, `CMP BC,DE`-style operands) into `EXG`-based sequences through the hub — see [Register-to-Register ALU](#register-to-register-alu-via-exg) — but the hub remains the underlying data path.
+This pattern is not limited to `LD` — it applies across the instruction set. Arithmetic instructions (`ADD`, `AND`, `OR`, `XOR`, `CMP`, etc.) always operate on `T` as the accumulator. When an instruction accepts two register operands, one is almost invariably `T` (8-bit) or `FT` (16-bit). Think of T/FT as the hub through which all register data flows, not as peers among equals. `motorrc8` expands the missing non-hub ALU forms (`ADD B,D`, `CMP BC,DE`-style operands) into `EXG`-based sequences through the hub — see [Register-to-Register ALU](#register-to-register-alu-via-exg) — but the hub remains the underlying data path.
 
 #### LD R8, i8
 Load immediate byte into 8-bit register.
@@ -1385,18 +1385,18 @@ Load FT from 16-bit register.
 ```
 FT <- R16
 ```
-Opcode: `110100rr` (r=0 invalid)
+Opcode: `110110rr` (r=0 invalid)
 
 #### LD R16, FT
 Load 16-bit register from FT.
 ```
 R16 <- FT
 ```
-Opcode: `110110rr` (r=0 invalid)
+Opcode: `110100rr` (r=0 invalid)
 
 #### LD R16, i16
 Load 16-bit immediate into register.
-- **Synthesized** by assembler.
+- **Synthesized** by `motorrc8`.
 
 #### EXG T, F
 Exchange T with F — the only byte exchange.
@@ -1432,7 +1432,7 @@ Opcode: `00101001` ($29) since 2026-11-13 — the cell the `LIO T,(HL)` pair row
 The plain load through a general pair — `LD T,(BC)`, `LD T,(DE)`, `LD T,(HL)` — is still accepted source syntax but is **synthesized** as `LD T,(R16+)` / `ADD R16,-1` (2 instructions, 3 bytes). The encodings those loads used to own (`$05–$07`) were retired on 2026-11-12 and are illegal opcodes: they take the illegal-instruction fault.
 
 #### LD (R16), T
-Store T to data memory at address in R16. **Synthesized** as `LD (R16+),T` / `ADD R16,-1` (2 instructions, 3 bytes).
+Store T to data memory at address in R16. **Synthesized** by `motorrc8` as `LD (R16+),T` / `ADD R16,-1` (2 instructions, 3 bytes).
 ```
 Data[R16] <- T
 ```
@@ -1617,7 +1617,7 @@ Opcode: `001110rr`
 
 #### JAL i16
 Jump to absolute address, store return in HL.
-- **Synthesized** by assembler: `LD HL, i16; JAL (HL)`
+- **Synthesized** by `motorrc8`: `LD HL, i16; JAL (HL)`
 - Also used as the long-jump form for out-of-range `J` targets; see [J s8](#j-s8).
 
 #### J/CC s8
@@ -1629,7 +1629,7 @@ if (F satisfies CC) then
 else
     PC <- PC + 1
 ```
-Opcode: `1001CCrr` (CC < 10)
+Opcode: `1001cccc` (`cccc` = 0–9; `$9A` and `$9B` are `J s8` and `SYS i8`)
 
 For the meanings of the condition codes (`LE`, `GT`, `LT`, `GE`, `LEU`, `GTU`, `LTU`/`CS`, `GEU`/`CC`, `EQ`/`Z`, `NE`/`NZ`), see the [Condition Codes](#condition-codes) section.
 
@@ -1698,7 +1698,7 @@ Opcode: `01011001`
 
 #### RETI/CC
 Conditional return from interrupt.
-- **Synthesized**: `J/!CC,@+2` / `RETI`
+- **Synthesized** by `motorrc8`: `J/!CC,@+2` / `RETI`
 
 ---
 
@@ -1860,18 +1860,18 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `EXG FT,HL` | F/T/H/L - FT/HL | F/T/H/L | FT/HL |
 | `LD T,(FT)` | F/T - FT | T | FT |
 | `LD F,(FT)` | F/T - FT | F | FT |
-| `LD B,(FT+)` | F/T - FT | B/FT | BC |
-| `LD C,(FT+)` | F/T - FT | C/FT | BC |
-| `LD D,(FT+)` | F/T - FT | D/FT | DE |
-| `LD E,(FT+)` | F/T - FT | E/FT | DE |
-| `LD H,(FT+)` | F/T - FT | H/FT | HL |
-| `LD L,(FT+)` | F/T - FT | L/FT | HL |
-| `LD (FT+),B` | F/T/B - FT/BC | FT | — |
-| `LD (FT+),C` | F/T/C - FT/BC | FT | — |
-| `LD (FT+),D` | F/T/D - FT/DE | FT | — |
-| `LD (FT+),E` | F/T/E - FT/DE | FT | — |
-| `LD (FT+),H` | F/T/H - FT/HL | FT | — |
-| `LD (FT+),L` | F/T/L - FT/HL | FT | — |
+| `LD B,(FT+)` | F/T - FT | B/FT | FT/BC |
+| `LD C,(FT+)` | F/T - FT | C/FT | FT/BC |
+| `LD D,(FT+)` | F/T - FT | D/FT | FT/DE |
+| `LD E,(FT+)` | F/T - FT | E/FT | FT/DE |
+| `LD H,(FT+)` | F/T - FT | H/FT | FT/HL |
+| `LD L,(FT+)` | F/T - FT | L/FT | FT/HL |
+| `LD (FT+),B` | F/T/B - FT/BC | FT | FT |
+| `LD (FT+),C` | F/T/C - FT/BC | FT | FT |
+| `LD (FT+),D` | F/T/D - FT/DE | FT | FT |
+| `LD (FT+),E` | F/T/E - FT/DE | FT | FT |
+| `LD (FT+),H` | F/T/H - FT/HL | FT | FT |
+| `LD (FT+),L` | F/T/L - FT/HL | FT | FT |
 | `LD T,(BC+)` | B/C - BC | T/BC | FT/BC |
 | `LD T,(DE+)` | D/E - DE | T/DE | FT/DE |
 | `LD T,(HL+)` | H/L - HL | T/HL | FT/HL |
@@ -1885,16 +1885,16 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LD (DE+),F` | F/D/E - FT/DE | DE | DE |
 | `LD (HL+),F` | F/H/L - FT/HL | HL | HL |
 | `LIO T,(FT)` | F/T - FT | T | FT |
-| `LIO T,(BC)` | B/C - BC | T | FT |
-| `LIO T,(DE)` | D/E - DE | T | FT |
-| `LIO T,(HL)` | H/L - HL | T | FT |
-| `LIO (BC),T` | T/B/C - FT/BC | — | — |
-| `LIO (DE),T` | T/D/E - FT/DE | — | — |
-| `LIO (HL),T` | T/H/L - FT/HL | — | — |
+| `LIO T,(BC+)` | B/C - BC | T/BC | FT/BC |
+| `LIO T,(DE+)` | D/E - DE | T/DE | FT/DE |
+| `LIO T,(HL+)` | H/L - HL | T/HL | FT/HL |
+| `LIO (BC+),T` | T/B/C - FT/BC | BC | BC |
+| `LIO (DE+),T` | T/D/E - FT/DE | DE | DE |
+| `LIO (HL+),T` | T/H/L - FT/HL | HL | HL |
 | `LCO T,(FT)` | F/T - FT | T | FT |
-| `LCO T,(BC)` | B/C - BC | T | FT |
-| `LCO T,(DE)` | D/E - DE | T | FT |
-| `LCO T,(HL)` | H/L - HL | T | FT |
+| `LCO T,(BC+)` | B/C - BC | T/BC | FT/BC |
+| `LCO T,(DE+)` | D/E - DE | T/DE | FT/DE |
+| `LCO T,(HL+)` | H/L - HL | T/HL | FT/HL |
 | `LCR T,(C)` | C - BC | T | FT |
 | `LCR (C),T` | T/C - FT/BC | — | — |
 | `PUSH FT` | F/T - FT | — | — ; FT (stack) |
@@ -1961,6 +1961,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 - **J/CC condition codes**: `LE`, `GT`, `LT`, `GE` (signed), `LEU`, `GTU`, `LTU`/`CS`, `GEU`/`CC` (unsigned), `EQ`/`Z` (equal), `NE`/`NZ` (not equal). All read F to evaluate the condition.
 - **LIO/LCO**: Assert IO or CODE signal respectively during the memory access.
 - **LCO** has no store form (only load).
+- **Retired plain `LIO`/`LCO` spellings (2026-11-13, lco-step):** `LIO T,(BC)`, `LIO T,(DE)`, `LIO T,(HL)`, `LIO (BC),T`, `LIO (DE),T`, `LIO (HL),T`, `LCO T,(BC)`, `LCO T,(DE)` and `LCO T,(HL)` are **not native** and have no opcode. They survive only as compiler-internal pseudo-accesses (the RC8 backend expands them in its text pass, `rc8ExpandPlainByteAccesses`, before emitting) and as `motorrc8` synthesized source (the stepped cell plus `ADD R16,-1`, 2 instructions / 3 bytes); `sdasrc8` rejects them by policy. The native cells are the stepped `LIO T,(R16+)`, `LIO (R16+),T` and `LCO T,(R16+)` rows above; `LIO T,(FT)` and `LCO T,(FT)` are the two non-stepping exception cells.
 - **DJ** decrements the register first, then tests the *decremented register* for zero — it never reads the flags, so `DJ F` touches `F` only as its counter operand, not as a condition source. The register is listed in the **Writes** column because it is always modified; `PC` is listed after `;` in the **Clobbers** column because it may be modified.
 - **reti** pops the HL stack and restores PC from the popped value, then resumes the previous interrupt mode.
 
@@ -1968,13 +1969,20 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 ## Synthesized Instructions
 
-The assembler generates these convenience forms as safe sequences of native instructions with no unintended side effects. Use of synthesized instructions is encouraged — they produce the same machine code as the expanded form but yield shorter, more readable source.
+`motorrc8` — the project assembler (`asmotor/xasm/rc8/`, the firmware toolchain's assembler) — generates these convenience forms as safe sequences of native instructions with no unintended side effects. Use of synthesized instructions is encouraged — they produce the same machine code as the expanded form but yield shorter, more readable source.
+
+**"Synthesized" in this document means synthesized by `motorrc8`.** The RC800 has two assemblers, and only one of them synthesizes:
+
+- `motorrc8` (the project assembler) expands the forms in this section. It is the assembler the firmware build and the [Instruction Set](#instruction-set) sections use.
+- `sdasrc8` (the SDCC assembler used by the RC8 compiler backend, `sdcc/sdas/asrc8/`) is **strictly native by policy**. It rejects every synthesized spelling in this section with a diagnostic naming the native code to write instead.
+
+Measured: `ld ft,$1234`, `push bc/de`, `sub bc,1`, `ld/eq t,1`, `neg bc` and `jal label` all assemble under `motorrc8` and all fail under `sdasrc8`. When checking this reference against the SDCC assembler, those rejections are not documentation bugs — the division is deliberate: `motorrc8` expands, `sdasrc8` does not.
 
 **Cycle counting**: each synthesized instruction expands to the number of native instructions listed in its "Expands To" column. Every native instruction costs 4 cycles. When counting cycles or instructions per loop iteration, count the *expanded* form, not the source form — for example, `LD C,(FT+)` is one source instruction but two native instructions (`LD C,(FT)` + `ADD FT,1` = 8 cycles), while `LD T,(BC+)` is a single native instruction (4 cycles).
 
 ### Synthesized Instruction Table
 
-Instructions synthesized by the assembler into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists only the 8-bit registers actually modified, and the **Clobbers** column lists the 16-bit parent pairs affected. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
+Instructions synthesized by `motorrc8` into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists only the 8-bit registers actually modified, and the **Clobbers** column lists the 16-bit parent pairs affected. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
 
 #### Immediate Loading
 
@@ -1985,7 +1993,7 @@ Instructions synthesized by the assembler into sequences of native instructions.
 | `LD DE,I16` | — - — | D/E | DE | `LD D, high` / `LD E, low` |
 | `LD HL,I16` | — - — | H/L | HL | `LD H, high` / `LD L, low` |
 
-For `LD FT, i16`, the assembler optimizes based on the immediate value:
+For `LD FT, i16`, `motorrc8` optimizes based on the immediate value:
 - `LD FT, $00xx` → `LD T, xx` / `EXT` (3 bytes)
 - `LD FT, $xxxx` where both bytes equal → `LD T, xx` / `LD F, T` (3 bytes)
 - All other values → `LD F, high` / `LD T, low` (4 bytes)
@@ -2037,7 +2045,7 @@ Native `SUB` supports only register-to-register. These forms are synthesized by 
 
 #### Post-increment Memory Access
 
-A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native when the byte moved is a hub byte; the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`) are native too since 2026-11-12; every other step — every 16-bit access — is synthesized by the assembler (see the sections below). **Pre-decrement was retired on 2026-11-12**: stepped accesses only step up, and `(-R16)` / `(-FT)` are operand errors.
+A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native when the byte moved is a hub byte; the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`) are native too since 2026-11-12; every other step — every 16-bit access — is synthesized by `motorrc8` (see the sections below). **Pre-decrement was retired on 2026-11-12**: stepped accesses only step up, and `(-R16)` / `(-FT)` are operand errors.
 
 **A stepped access advances its pointer by the width of the access**: an 8-bit access by 1, a 16-bit access by 2. Plain `(R16)` / `(FT)` forms leave the pointer unchanged; post-increment `(R16+)` adds the width. Little-endian means the low byte is always accessed first.
 
@@ -2060,7 +2068,7 @@ A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native
 | `LD (DE+),F` | F/D/E - FT/DE | D/E | DE |
 | `LD (HL+),F` | F/H/L - FT/HL | H/L | HL |
 
-**A plain byte access is synthesized — through a general pair, through `FT`, and via `LIO`/`LCO` alike.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$01–$07` are illegal opcodes that take the illegal-instruction fault (`LD T,(FT)` moved out of `$04` to `$29` the same day, so the whole `$00` row except NOP is holes) — and when the FT byte rows gained the step that same day the plain FT forms retired with them. On 2026-11-13 (lco-step) the code-load and I/O byte rows converted in place too, so the plain `LIO`/`LCO` pair spellings retired with them; the hub loads took up residence at the cells they left (`$28`/`$29`), and the interim `$08`/`$09` joined the illegals. The assembler expands the source syntax as the native step plus a walk back:
+**A plain byte access is synthesized — through a general pair, through `FT`, and via `LIO`/`LCO` alike.** The plain pair byte loads and stores were retired from the ISA on 2026-11-12 — `$01–$07` are illegal opcodes that take the illegal-instruction fault (`LD T,(FT)` moved out of `$04` to `$29` the same day, so the whole `$00` row except NOP is holes) — and when the FT byte rows gained the step that same day the plain FT forms retired with them. On 2026-11-13 (lco-step) the code-load and I/O byte rows converted in place too, so the plain `LIO`/`LCO` pair spellings retired with them; the hub loads took up residence at the cells they left (`$28`/`$29`), and the interim `$08`/`$09` joined the illegals. `motorrc8` expands the source syntax as the native step plus a walk back:
 
 - `LD T, (R16)` → `LD T, (R16+)` / `ADD R16, -1`
 - `LD (R16), T` → `LD (R16+), T` / `ADD R16, -1`
@@ -2069,7 +2077,7 @@ A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native
 - `LIO (R16), T` / `LIO T, (R16)` / `LCO T, (R16)` → the stepped cell / `ADD R16, -1`
 - `LCO T, (FT+)` / `LIO T, (FT+)` → `LCO T, (FT)` / `ADD FT, 1` — the exception cells do not step, so the walk *forward* is synthesized
 
-That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only six kinds of byte access stay a single instruction: the four no-step cells (the hub-byte loads `LD F,(FT)` at `$28` and `LD T,(FT)` at `$29`, the FT exception cells `LCO T,(FT)` at `$0C` and `LIO T,(FT)` at `$34`) and the stepped forms themselves; a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes the flags: only `CMP` and `TST` write `F` implicitly — but an access that *moves* `F` replaces them by definition.
+That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only six kinds of byte access stay a single instruction: the four no-step cells (the hub-byte loads `LD F,(FT)` at `$28` and `LD T,(FT)` at `$29`, the FT exception cells `LCO T,(FT)` at `$0C` and `LIO T,(FT)` at `$34`) and the stepped forms themselves; a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes `F` when the pointer is a general pair — only `CMP` and `TST` set the flags implicitly. When the pointer is `FT`, both the step and the walk back write the whole 16-bit pointer, whose high half **is** `F`, so either one destroys the condition codes; and an access that *moves* `F` replaces them by definition.
 
 #### 16-bit Memory Loads/Stores through R16
 
@@ -2251,7 +2259,7 @@ The following cannot be fully enumerated as they apply to any instruction or any
 | `POP R16/R16` | Individual `POP` per register | Any subset of FT, BC, DE, HL (15 combos) |
 | `SWAP R16/R16` | Individual `SWAP` per register | Any subset of FT, BC, DE, HL (15 combos) |
 
-**Conditional execution:** Any instruction can be made conditional by appending `/CC`. The assembler emits a native `J/!CC` (inverted condition) that skips the instruction if the condition is not met. For example, `LD/EQ T, 1` becomes `J/NE, @+2` / `LD T, 1`. The special form `J/CC (R16)` expands to `J/!CC, @+2` / `J (R16)`. For a conditional absolute long jump, `JAL/CC label` needs no preloaded register; it clobbers HL only when taken.
+**Conditional execution:** Any instruction can be made conditional by appending `/CC`. `motorrc8` emits a native `J/!CC` (inverted condition) that skips the instruction if the condition is not met. For example, `LD/EQ T, 1` becomes `J/NE, @+2` / `LD T, 1`. The special form `J/CC (R16)` expands to `J/!CC, @+2` / `J (R16)`. For a conditional absolute long jump, `JAL/CC label` needs no preloaded register; it clobbers HL only when taken.
 
 ### Synthesized Instruction Notes
 
@@ -2268,7 +2276,7 @@ The following cannot be fully enumerated as they apply to any instruction or any
 Core syntax and assembler conventions are in [Quick Start](#quick-start). This section focuses on usage patterns and idioms.
 
 ### Conditional Execution — `INST/CC`
-Any instruction can be made conditional by appending `/CC`. The assembler emits a `J/!CC` that skips the instruction when the condition is not met.
+Any instruction can be made conditional by appending `/CC`. `motorrc8` emits a `J/!CC` that skips the instruction when the condition is not met.
 
 | Pattern | Expands To | Use Case |
 |---------|-----------|----------|
@@ -2353,7 +2361,7 @@ This combines three idioms — DJ jump-to-end, H/L as counter, and `INST/CC` con
 `SUB R8, i8` is synthesized as `ADD R8, -i8`, which does **not** set the F register flags. Only `CMP` and `TST` set flags. If you need to test the result of a subtraction, use `CMP` instead.
 
 ### Zero-Initialization
-`LD FT, 0` is synthesized by the assembler as `LD T, 0` / `EXT` (3 bytes total), sign-extending the zero in T into F. This is the most compact way to clear FT.
+`LD FT, 0` is synthesized by `motorrc8` as `LD T, 0` / `EXT` (3 bytes total), sign-extending the zero in T into F. This is the most compact way to clear FT.
 
 ### PUSH/POP FT as a One-Instruction Temporary
 
@@ -2392,7 +2400,7 @@ This fits two independent 16-bit running values into the FT register and its sta
 
 ### EXG Techniques
 
-Native `EXG` swaps `T` with `F`, or `FT` with any 16-bit pair. The assembler synthesizes `EXG R16,R16` for any two pairs with a 3-exchange through `FT`. There is no byte exchange through `T`: exchanging two bytes routes through `T` with `LD`, or through a pair exchange when the bytes are the low halves of a pair.
+Native `EXG` swaps `T` with `F`, or `FT` with any 16-bit pair. `motorrc8` synthesizes `EXG R16,R16` for any two pairs with a 3-exchange through `FT`. There is no byte exchange through `T`: exchanging two bytes routes through `T` with `LD`, or through a pair exchange when the bytes are the low halves of a pair.
 
 **3-exchange via FT**: swap any two non-FT pairs by routing through FT. FT is restored:
 
