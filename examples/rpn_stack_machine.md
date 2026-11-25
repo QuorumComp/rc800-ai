@@ -1,11 +1,17 @@
 # RPN Stack Machine: Forth-like Calculator on the FT Stack
 
-> **Stale — pending update.** Parts of this example use the removed
-> T-indexed `PICK`: the dynamic-depth words (`n@`, `pick`) indexed the FT
-> stack with a runtime value, which the immediate-only `PICK` cannot
-> express; the cycle counts for the static forms (`PICK FT,n`) predate the
-> single-instruction encoding. The `PUSH`/`POP`/`SWAP` material is current.
-> Do not copy the `PICK` sequences from this file until it is updated.
+> **Stale since 2026-11-05 — the dynamic-depth words are gone; the static forms
+> and everything else stand.** On that date the `PICK`/`STOW` stack index became
+> an immediate operand, retiring the T-indexed form. That removes `PICK`'s only
+> O(1) *runtime-indexed* access, so this example's dynamic-depth words (`n@`,
+> `pick`, and the `PICK FT,n` description below) are **no longer expressible at
+> all** — the index cannot come from `T` or any other register — and a
+> runtime-selected depth now needs an O(n) `LCR` stack-pointer rewind instead.
+> Still current: `PUSH`/`POP`/`SWAP`, the operand pattern, BC as the
+> second-operand cell, the static `PICK FT,n` forms used in the code (e.g.
+> `pick ft,2`) once their old two-instruction cycle counts are ignored, and the
+> token-based dispatch. **Do not copy the `PICK` sequences that take a runtime
+> index from this file.**
 
 The RC800 is a natural stack machine. The FT register has its own 256-word
 independent stack with native `PUSH` (duplicate), `POP` (drop), `SWAP`
@@ -44,13 +50,17 @@ conventional push. `POP FT` drops TOS and loads the next value — it is Forth's
 | `tuck` | `( a b -- b a b )` | `SWAP FT` / `PUSH FT` / `PICK FT,2` | 12 |
 | `2dup` | `( a b -- a b a b )` | `PUSH FT` / `PUSH FT` | 8 |
 | `rot` | `( a b c -- b c a )` | 6 instructions via BC | 24 |
-| `n@` | `( ... n -- ... n )` | `PICK FT,n` | 4 |
+| `n@` | `( ... n -- ... n )` | `PICK FT,n` — **RETIRED: runtime index is no longer expressible (pre-2026-11-05 form)** | 4 |
 
 `PICK` reads its index from `T`; for the FT stack that is the low byte of the
 value being picked. Index 0 is the register itself (TOS), index 1 is the last
 pushed value, index 2 is the one before that. The assembler immediate form
 `PICK FT,n` loads the index and executes in two instructions (`LD T,n` /
 `PICK FT`).
+
+**Retired (2026-11-05):** the paragraph above describes the pre-immediate
+T-indexed `PICK`; on the current ISA `PICK` takes only an immediate index and
+does not read `T`. See the banner at the top of this file.
 
 ### The Operand Pattern
 
@@ -80,7 +90,9 @@ holding cell — callee-saved, 16-bit, and never part of the FT stack:
 2. **PUSH is dup** — `PUSH FT` duplicates the top value. `dup` is a single
    4-cycle instruction, not a memory round-trip.
 3. **PICK is native** — `PICK FT` gives O(1) access to any stack depth. No
-   loop, no pointer arithmetic.
+   loop, no pointer arithmetic. *Retired (2026-11-05): this held only for the
+   T-indexed form; the immediate-index `PICK` reaches a fixed depth in one
+   instruction, and a runtime depth needs an O(n) `LCR` rewind.*
 4. **SWAP is native** — `SWAP FT` exchanges register with stack[1] in one
    instruction.
 5. **FT is the accumulator** — all arithmetic targets FT, which is exactly the
@@ -700,7 +712,7 @@ Additional Forth words that compose from the primitives:
 | `2swap` | `( a b c d -- c d a b )` | requires complex implementation via BC/DE/HL | 60+ |
 | `nip` | `( a b -- b )` | `SWAP FT` / `POP FT` | 8 |
 | `tuck` | `( a b -- b a b )` | `PUSH FT` / `SWAP FT` | 8 |
-| `pick` | `( xn...x1 x0 n -- xn...x1 x0 xn )` | `PUSH FT` then `PICK FT,n` | 8+ |
+| `pick` | `( xn...x1 x0 n -- xn...x1 x0 xn )` | `PUSH FT` then `PICK FT,n` — **RETIRED: runtime index is no longer expressible (pre-2026-11-05 form)** | 8+ |
 | `?dup` | `( n -- n\|0 n\|0 )` | `PUSH FT` / `TST FT` / `POP/NE FT` | 12 |
 | `depth` | `( ... -- ... n )` | `LCR T,(C)` with C=RC8_SP_FT, then `NOT T` | 12 |
 

@@ -761,7 +761,7 @@ Accessed via `LCR` instruction using C register as index:
 
 ## Condition Codes
 
-**Only `CMP` and `TST` set the F register.** Arithmetic, bitwise, load, store, and move instructions do not update flags; there is no implicit flag setting on this architecture. F is tested by `J/CC` and `DJ`. The F register is fully writable, so condition codes can also be set directly by writing to F:
+**Only `CMP` and `TST` set the F register.** Arithmetic, bitwise, load, store, and move instructions do not update flags; there is no implicit flag setting on this architecture. F is tested only by `J/CC` (and the conditional forms that expand to it); `DJ` branches on its decremented register operand, not on flags. The F register is fully writable, so condition codes can also be set directly by writing to F:
 
 | Bit | Value | Name |
 |-----|-------|------|
@@ -1961,7 +1961,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 - **J/CC condition codes**: `LE`, `GT`, `LT`, `GE` (signed), `LEU`, `GTU`, `LTU`/`CS`, `GEU`/`CC` (unsigned), `EQ`/`Z` (equal), `NE`/`NZ` (not equal). All read F to evaluate the condition.
 - **LIO/LCO**: Assert IO or CODE signal respectively during the memory access.
 - **LCO** has no store form (only load).
-- **DJ** decrements the register first, then tests for zero. The register is listed in the **Writes** column because it is always modified; `PC` is listed after `;` in the **Clobbers** column because it may be modified.
+- **DJ** decrements the register first, then tests the *decremented register* for zero — it never reads the flags, so `DJ F` touches `F` only as its counter operand, not as a condition source. The register is listed in the **Writes** column because it is always modified; `PC` is listed after `;` in the **Clobbers** column because it may be modified.
 - **reti** pops the HL stack and restores PC from the popped value, then resumes the previous interrupt mode.
 
 ---
@@ -2628,10 +2628,10 @@ Concrete, fully-commented implementations of common patterns and idioms live in 
 | Bubble sort | [`bubble_sort_u8.md`](examples/bubble_sort_u8.md) | Nested DJ loops (H outer, L inner); saving the base pointer on the BC stack around an inner loop that clobbers C |
 | Quicksort | [`quicksort_u8.md`](examples/quicksort_u8.md) | Recursion with callee-saved stack frames; `PICK` to recover saved base/count; `LD R8,(FT)` to load pivot without clobbering T; FT stack to preserve intermediate values across recursive calls |
 | Recursive Fibonacci | [`fibonacci.md`](examples/fibonacci.md) | Saving parameters in callee-saved B across calls; `PUSH FT`/`POP FT` to stack intermediate results; `SWAP`/`POP` idiom for retrieval |
-| Population count (PICK table) | [`popcount_array.md`](examples/popcount_array.md) | **Pending update for immediate-index `PICK`.** `PICK` as O(1) lookup table; building a 16-entry table on the DE stack; nibble splitting; break-even analysis vs. naive per-bit loop |
+| Population count (PICK table) | [`popcount_array.md`](examples/popcount_array.md) | **Stale since 2026-11-05** — the `PICK`/`STOW` index became an immediate, so the file's runtime-indexed table lookup is no longer expressible and the example needs a different algorithm; the old technique it documents is `PICK` as an O(1) lookup table, building a 16-entry table on the DE stack, nibble splitting, and the break-even analysis vs. the naive per-bit loop |
 | LCR stack pointer manipulation | [`lcr_stack_pointer.md`](examples/lcr_stack_pointer.md) | Reading/writing register stack pointers via `LCR`; bulk discard/rewind in 3 instructions; stack depth query |
 | Nibble to ASCII hex | [`nibble_to_hex.md`](examples/nibble_to_hex.md) | `INST/CC` conditional add; `'0'` base offset + conditional 7 for 'A'-'F' shift; no callee-saved registers needed |
 | setjmp/longjmp via LCR | [`setjmp_longjmp.md`](examples/setjmp_longjmp.md) | Saving/restoring all 4 register stack pointers via `LCR`; `PUSH HL` to capture return address; PUSH-duplicate survival across `LD C,i8` clobbering; `ADD T,1` to compensate for prologue pushes contaminating `SP_FT`, `SP_BC`, `SP_HL`; `PUSH FT`/`POP FT` to save the buffer pointer across the `SP_BC` restore (since `LD C,i8` clobbers `Stack[SP_BC]` at the restore point) |
 | Computed branch via FLAGS table | [`computed_branch.md`](examples/computed_branch.md) | 256-entry `FLAGS_*` dispatch table in code space; `LCO T,(FT)` lookup; `LD F,T` flag injection; `J/CC` chain with most-specific-first ordering; disjoint-range opcode dispatch where a value table cannot branch and a `CMP` cascade bloats |
-| RPN stack machine (Forth-like) | [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) | **Pending update for immediate-index `PICK`.** FT stack as Forth data stack; `PUSH FT` = `dup`, `POP FT` = `drop`, `SWAP FT` = `swap`, `PICK FT` = `n@`; BC as second-operand holding cell; operand pattern for all binary operations; full token-based interpreter dispatch |
+| RPN stack machine (Forth-like) | [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) | **Stale since 2026-11-05** — the `PICK`/`STOW` index became an immediate, so the dynamic-depth words (`n@`, `pick`) are no longer expressible, though the static `PICK FT,n` forms remain valid; still demonstrated: FT stack as Forth data stack, `PUSH FT` = `dup`, `POP FT` = `drop`, `SWAP FT` = `swap`, BC as second-operand holding cell, operand pattern for all binary operations, and the full token-based interpreter dispatch |
 | Stack parameter passing | [`stack_params.md`](examples/stack_params.md) | HL stack parameter spillover; caller push order with sacrificial slot; callee `PUSH HL` / swap-pop parameter access; `PUSH FT` / `LD FT,HL` epilogue to save result and restore return address; nested call handling |

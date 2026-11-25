@@ -1,11 +1,17 @@
 # PICK as O(1) Lookup Table
 
-> **Stale — pending update.** This example predates the immediate-index `PICK`:
-> its lookup indexes the table with a runtime value in `T`, an encoding the ISA
-> no longer has (`PICK` now takes only an immediate index). The rewrite should
-> express the variable-depth lookup via an `LCR` stack-pointer rewind and
-> re-measure the cost model. Do not copy the `PICK` sequences from this file
-> until it is updated.
+> **Stale since 2026-11-05 — this example needs a different algorithm, not an
+> update.** On that date the `PICK`/`STOW` stack index became an immediate
+> operand, retiring the T-indexed form. The central technique here — an O(1)
+> *runtime-indexed* lookup into a register stack (`pick de`, with the index in
+> `T`) — is **no longer expressible in the ISA at all**: the index cannot come
+> from `T` or from any other register, so the premise cannot be rescued by
+> rewriting the `PICK` sequences. Reaching a runtime-selected depth now takes a
+> sequential `LCR` stack-pointer rewind, which is an O(n) walk, not a lookup —
+> a rewrite must pick a different algorithm. The surrounding discussion of
+> nibble splitting, table construction on the DE stack, and the cost comparison
+> against the naive per-bit loop is still readable as history, but the code
+> below will not assemble. **Do not copy the `PICK` sequences from this file.**
 
 `PICK R16` reads its stack index from `T`, giving direct random access to previously pushed values. Pre-load a table onto any register stack, then index into it in constant time — no loop, no pointer arithmetic. The pattern pays off when the table replaces a genuinely expensive per-element computation inside a tight loop, and the one-time setup cost is amortized across enough iterations.
 
@@ -100,7 +106,7 @@ popcount_array:
         ld      t,(bc+)         ; T = next byte, BC advanced (1 native: stepped load)
         ld      f,t             ; F = byte (stash for high nibble)
         and     t,$0F           ; T = low nibble = PICK index
-        pick    de              ; E = popcount(low nibble)
+        pick    de              ; E = popcount(low nibble)  <-- RETIRED: T-indexed PICK (pre-2026-11-05)
 
         ld      t,l             ; T = running total
         add     t,e             ; T += popcount(low)
@@ -109,7 +115,7 @@ popcount_array:
         ld      t,f             ; T = byte (recover from stash)
         ld      f,0             ; FT = $00:byte
         rs      ft,4            ; T = high nibble = PICK index
-        pick    de              ; E = popcount(high nibble)
+        pick    de              ; E = popcount(high nibble)  <-- RETIRED: T-indexed PICK (pre-2026-11-05)
 
         ld      t,l             ; T = running total
         add     t,e             ; T += popcount(high)
