@@ -207,9 +207,9 @@ Result: `T = $05`, `HL = $1050`, all four SPs restored to their pre-call values 
 
 ### Instruction Count
 
-- **setjmp**: 37 native instructions = 148 cycles (30 base + 3 compensation/restoration: `ADD T,1` for SP_BC, `ADD T,1` for SP_HL, `POP HL` in epilogue, + 4 byte parks: there is no `LD (FT),T`, so each capture parks the byte in `C` first — `C` is scratch here because `BC` is already saved on the BC stack). Every instruction here is native: the captures store through `FT` with `LD (FT),C`, and there is no plain pair access left in the function.
+- **setjmp**: 41 native instructions = 164 cycles. The source is 37 instructions (30 base + 3 compensation/restoration: `ADD T,1` for SP_BC, `ADD T,1` for SP_HL, `POP HL` in epilogue, + 4 byte parks: there is no `LD (FT),T`, so each capture parks the byte in `C` first — `C` is scratch here because `BC` is already saved on the BC stack). Four source instructions are synthesized: each plain `LD (FT),C` expands to `LD (FT+),C` / `ADD FT,-1`. Everything else is native, and there is no plain general-pair access left in the function.
 - **longjmp**: 39 native instructions = 156 cycles (29 base + 4 for the FT-stack save/restore around the BC restore, + 6 because the six plain pair accesses — the `LD (BC),T` of `val` and the five `LD T,(BC)` buffer reads — are synthesized since 2026-11-12 as the native step plus `ADD BC,-1`). They cannot be written as the cheaper step: each read sits between a `PUSH BC` and its `POP BC`, so the pointer has to come back exactly where it was, and a stepped read would be undone by the pop anyway.
-- Round-trip: 76 instructions = 304 cycles.
+- Round-trip: 80 instructions = 320 cycles.
 
 ### Why the Order Is FT, DE, BC, HL
 
