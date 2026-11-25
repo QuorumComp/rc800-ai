@@ -354,10 +354,10 @@ On a machine with independent registers, writing `C` would not affect `BC`. On t
 The table has three columns: **Reads**, **Writes**, and **Clobbers**.
 
 - **Reads** uses the notation `r8/r8/... - r16/r16/...`: direct byte operands on the left of `-`, and their parent 16-bit pairs on the right.
-- **Writes** lists only the 8-bit registers that the instruction actually modifies.
-- **Clobbers** lists the 16-bit parent pairs of any written byte. The other byte of a clobbered pair is **not** changed — only the old 16-bit value is no longer valid.
+- **Writes** lists the registers the instruction actually modifies: an 8-bit register name, or a 16-bit pair where the whole pair is written (a stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`).
+- **Clobbers** is the parent-pair closure of **Writes**: every pair containing a written byte, plus any pair named in **Writes** itself. A pair clobbered through only one written byte keeps its other byte — only the old 16-bit value is no longer valid.
 
-Separating **Writes** (actual byte modifications) from **Clobbers** (parent-pair validity loss) makes it clear that writing `T` does not write `F` — a common misinterpretation when a single column mixes the two.
+Separating **Writes** (actual register modifications) from **Clobbers** (parent-pair validity loss) makes it clear that writing `T` does not write `F` — a common misinterpretation when a single column mixes the two.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
@@ -1436,7 +1436,7 @@ Store T to data memory at address in R16. **Synthesized** by `motorrc8` as `LD (
 ```
 Data[R16] <- T
 ```
-The encodings this store used to own (`$01–$03`) were retired on 2026-11-12 and are illegal opcodes; `$00` is NOP and `$04` is one of the holes left beside it. There is no plain store of a hub byte through `FT` at all — `LD (FT),T` and `LD (FT),F` are operand errors; store an 8-bit register with `LD (FT),R8` instead.
+The encodings this store used to own (`$01–$03`) were retired on 2026-11-12 and are illegal opcodes; `$00` is NOP and `$04` is one of the holes left beside it. There is no plain store of a hub byte through `FT` at all — `LD (FT),T` and `LD (FT),F` are operand errors; store an 8-bit register with the native `LD (FT+),R8` (or its synthesized plain spelling `LD (FT),R8`) instead.
 
 #### LD R8, (FT+)
 Load 8-bit register from data memory at address in FT, then advance FT by 1.
@@ -1716,8 +1716,8 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 - Left side of `-`: 8-bit registers used directly by the operation, plus child bytes of any explicit 16-bit operands.
 - Right side of `-`: 16-bit registers used directly by the operation, plus parent pairs of any explicit 8-bit operands.
-- **Writes** lists only the 8-bit registers that the instruction actually modifies.
-- **Clobbers** lists the 16-bit parent pairs of any written byte; the other byte of a clobbered pair is not changed and remains valid as an independent 8-bit value (e.g., `F` survives instructions that write only `T`, so flags set by `CMP` persist across a following `ADD T,I8`). See [Flags survival across T/F writes](#flags-survival-across-tf-writes) for the idiom.
+- **Writes** lists the registers the instruction actually modifies: an 8-bit register name, or a 16-bit pair where the whole pair is written (a stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`).
+- **Clobbers** is the parent-pair closure of **Writes**: every 16-bit pair containing a written byte, plus any pair named in **Writes** itself. For a pair clobbered only through one written byte, the other byte is not changed and remains valid as an independent 8-bit value (e.g., `F` survives instructions that write only `T`, so flags set by `CMP` persist across a following `ADD T,I8`). See [Flags survival across T/F writes](#flags-survival-across-tf-writes) for the idiom.
 - Non-register side effects (stack state, `PC`, `IEF`) are appended after `;` in the Clobbers column.
 
 | Instruction | Reads | Writes | Clobbers |
@@ -1978,11 +1978,11 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 Measured: `ld ft,$1234`, `push bc/de`, `sub bc,1`, `ld/eq t,1`, `neg bc` and `jal label` all assemble under `motorrc8` and all fail under `sdasrc8`. When checking this reference against the SDCC assembler, those rejections are not documentation bugs — the division is deliberate: `motorrc8` expands, `sdasrc8` does not.
 
-**Cycle counting**: each synthesized instruction expands to the number of native instructions listed in its "Expands To" column. Every native instruction costs 4 cycles. When counting cycles or instructions per loop iteration, count the *expanded* form, not the source form — for example, `LD C,(FT+)` is one source instruction but two native instructions (`LD C,(FT)` + `ADD FT,1` = 8 cycles), while `LD T,(BC+)` is a single native instruction (4 cycles).
+**Cycle counting**: each synthesized instruction expands to the number of native instructions listed in its "Expands To" column. Every native instruction costs 4 cycles. When counting cycles or instructions per loop iteration, count the *expanded* form, not the source form — for example, the plain `LD C,(FT)` is one source instruction but two native instructions (`LD C,(FT+)` + `ADD FT,-1` = 8 cycles), while the stepped `LD C,(FT+)` is a single native instruction (4 cycles).
 
 ### Synthesized Instruction Table
 
-Instructions synthesized by `motorrc8` into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists only the 8-bit registers actually modified, and the **Clobbers** column lists the 16-bit parent pairs affected. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
+Instructions synthesized by `motorrc8` into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists the registers actually modified — an 8-bit register name, or a 16-bit pair where the whole pair is written — and the **Clobbers** column is its parent-pair closure. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
 
 #### Immediate Loading
 
@@ -2135,9 +2135,9 @@ The low byte is always accessed first (little-endian): `T` carries it, `F` the h
 
 #### 8-bit Memory Access through FT with Post-increment
 
-The native `LD R8, (FT)` and `LD (FT), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer without corrupting it. The stepped byte block steps the **general pairs**, not `FT`, so **every stepped access through `FT` is synthesized**: post-increment by appending `ADD FT, 1` to the plain access.
+The native `LD R8, (FT+)` and `LD (FT+), R8` instructions transfer any 8-bit register (B, C, D, E, H, L) through the FT pointer and advance it. The post-increment rows step `FT` as they step the **general pairs**; the **plain** access through `FT` is the synthesized one: `LD R8,(FT)` is the native step followed by `ADD FT,-1`, and likewise for the store (`LD (FT),R8` is `LD (FT+),R8` / `ADD FT,-1`).
 
-The hub bytes are the exception. A load of `F` or `T` through `FT` writes the half of the very pointer it reads, so no step can follow it; a store of `F` or `T` through `FT` has no plain form to step from at all. `LD F,(FT+)`, `LD T,(FT+)`, `LD (FT+),F` and `LD (FT+),T` are therefore operand errors. Reach the byte through a general pair instead, where the hub-byte step is a single native instruction.
+The hub bytes are the exception. A load of `F` or `T` through `FT` writes the half of the very pointer it reads, so no step can follow it; a store of `F` or `T` through `FT` has no form at all, plain or stepped, because the data byte and the stepped pointer are the same register. `LD F,(FT+)`, `LD T,(FT+)`, `LD (FT+),F` and `LD (FT+),T` are therefore operand errors, and there is no plain `LD (FT),F` or `LD (FT),T` either. Reach the byte through a general pair instead, where the hub-byte step is a single native instruction.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
@@ -2155,8 +2155,8 @@ The hub bytes are the exception. A load of `F` or `T` through `FT` writes the ha
 | `LD (FT+),L` | F/T/L - FT/HL | F/T | FT |
 
 **Expansions:**
-- `LD R8, (FT+)` → `LD R8, (FT)` / `ADD FT, 1`
-- `LD (FT+), R8` → `LD (FT), R8` / `ADD FT, 1`
+- `LD R8, (FT)` → `LD R8, (FT+)` / `ADD FT, -1`
+- `LD (FT), R8` → `LD (FT+), R8` / `ADD FT, -1`
 
 #### LIO with Post-increment
 
@@ -2373,7 +2373,7 @@ For routines that walk a byte array, represent subranges as pointer pairs (`star
 
 ### Stepped Byte Walks: Keep the Cursor in BC/DE/HL
 
-The stepped byte block steps the *general* pairs in hardware, so a byte walk through `BC`, `DE` or `HL` is one instruction per byte (`ld t,(bc+)`, 4 cycles), and a hub-byte word walk is two (`ld ft,(bc+)`). A **plain** (non-stepping) byte through a general pair costs two instructions and three bytes (`ld t,(bc)` is `ld t,(bc+)` / `add bc,-1`, 8 cycles), where the same access through `FT` is still one — so when the pointer's end value is dead or compensable, write `(r16+)` and skip the walk back. Through `FT` the same byte step costs two instructions (`ld b,(ft)` / `add ft,1`), a word costs four (the `EXG FT,R16` borrow dance), and the hub bytes cannot be stepped through `FT` at all. Keep the cursor in a callee-saved pair while walking and let the hub carry the value being moved; if a routine receives its pointer in `FT`, `exg ft,bc` hands it to a pair for one instruction (and `exg ft,bc` again hands it back, stepped). See [Post-increment Memory Access](#post-increment-memory-access).
+The stepped byte block steps the *general* pairs in hardware, so a byte walk through `BC`, `DE` or `HL` is one instruction per byte (`ld t,(bc+)`, 4 cycles), and a hub-byte word walk is two (`ld ft,(bc+)`). A **plain** (non-stepping) byte through a general pair costs two instructions and three bytes (`ld t,(bc)` is `ld t,(bc+)` / `add bc,-1`, 8 cycles), and the plain byte through `FT` costs the same (`ld b,(ft)` is `ld b,(ft+)` / `add ft,-1`) — so when the pointer's end value is dead or compensable, write `(r16+)` and skip the walk back. The native byte step through `FT` is one instruction (`ld b,(ft+)`), a word costs four (the `EXG FT,R16` borrow dance), and the hub bytes cannot be stepped through `FT` at all. Keep the cursor in a callee-saved pair while walking and let the hub carry the value being moved; if a routine receives its pointer in `FT`, `exg ft,bc` hands it to a pair for one instruction (and `exg ft,bc` again hands it back, stepped). See [Post-increment Memory Access](#post-increment-memory-access).
 
 ### SWAP FT as Dual Accumulator
 
@@ -2467,7 +2467,7 @@ The stepped FT forms `LD R8,(FT+)` and `LD (FT+),R8` (native, one byte each sinc
         ld      c,(ft+)         ; C = mem[FT],  FT = FT + 2
 ```
 
-The plain spellings `LD R8,(FT)` / `LD (FT),R8` survive as source syntax but are **synthesized** (stepped access plus `ADD FT,-1`, 3 bytes) — reach for them only when the pointer genuinely must stand still; when it must survive *and* you want one instruction, read through a general pair instead and accept its synthesized plain form, or rewind explicitly. Loading into T (`LD T,(FT)`, `$29`) or F (`LD F,(FT)`, `$28`) is the plain hub-byte load: single instruction, FT unchanged as a stored value — but writing T or F rewrites that half of FT, so the pointer pair is destroyed either way. For the full list of destinations, see the `LD R8,(FT+)` rows in the Native Instruction Table.
+The plain spellings `LD R8,(FT)` / `LD (FT),R8` survive as source syntax but are **synthesized** (stepped access plus `ADD FT,-1`, 3 bytes) — reach for them only when the pointer genuinely must stand still; that walk back is the one thing the plain spelling buys over the native step. Loading into T (`LD T,(FT)`, `$29`) or F (`LD F,(FT)`, `$28`) is the plain hub-byte load: single instruction, FT unchanged as a stored value — but writing T or F rewrites that half of FT, so the pointer pair is destroyed either way. For the full list of destinations, see the `LD R8,(FT+)` rows in the Native Instruction Table.
 
 ### Anti-Patterns: Do and Don't
 
@@ -2492,7 +2492,7 @@ Because the register IS the stack top (see [Register-Stack Architecture](#regist
 
 The only time `PUSH FT` is correct after an operation is when the operation is meant to *preserve* the original TOS (e.g., computing a value while keeping the stack unchanged). For standard `( a b -- result )` semantics, no push is needed.
 
-#### Don't: Load via T when `LD R8, (FT)` is available
+#### Don't: Load via T when the FT pointer must survive
 
 **Anti-pattern:**
 ```
@@ -2500,14 +2500,14 @@ The only time `PUSH FT` is correct after an operation is when the operation is m
         ld b,t
 ```
 
-**Why it's wrong:** `LD T, (R16)` overwrites `T`, which is the low byte of the `FT` pair. If `FT` is being used as a pointer, this destroys the pointer. Even when `FT` is not a pointer, routing through `T` costs an instruction cycle and two extra bytes when `LD R8, (FT)` can load directly into the destination: `LD T, (R16)` through a general pair is *synthesized* — the stepped load plus `ADD R16,-1`, so 2 instructions, 3 bytes and 8 cycles against the single native `LD R8, (FT)`.
+**Why it's wrong:** `LD T, (FT)` overwrites `T`, which is the low byte of the `FT` pair. If `FT` is being used as a pointer, this destroys the pointer. The direct-looking `LD R8, (FT)` keeps it: it is *synthesized* — the native stepped load plus `ADD FT,-1`, so 2 instructions, 3 bytes and 8 cycles. The `T` route is 2 instructions, 2 bytes and 8 cycles, so it saves one byte but leaves the pointer's low half holding the loaded value.
 
 **Preferred:**
 ```
         ld b,(ft)      ; B = *(FT), FT pointer preserved
 ```
 
-The `LD R8, (FT)` instruction family (`00101rrr`) loads directly into any 8-bit register (`F`, `T`, `B`, `C`, `D`, `E`, `H`, `L`) without corrupting `FT`. Reserve `LD T, (R16)` for cases where `R16` is not `FT` and the byte must land in `T` — and if the pointer is allowed to advance, take the native `LD T, (R16+)` instead: one instruction where the plain form is two.
+The native `LD R8, (FT+)` family (`00101rrr`) steps the pointer as it loads: `$28`/`$29` are the non-stepping hub-byte cells (`LD F,(FT)` / `LD T,(FT)`), and `$2A–$2F` are the six general bytes. The plain `LD R8, (FT)` spelling adds `ADD FT,-1`, so it preserves the pointer's value. Reserve `LD T, (R16)` for cases where `R16` is not `FT` and the byte must land in `T` — and if the pointer is allowed to advance, take the native `LD T, (R16+)` instead: one instruction where the plain form is two.
 
 When you need two consecutive bytes through `FT`:
 ```
@@ -2516,7 +2516,7 @@ When you need two consecutive bytes through `FT`:
         ld c,(ft)      ; C = *(FT+1), FT pointer preserved
 ```
 
-This is especially useful after computing a target address in `FT` where `T` held intermediate data that has already been consumed (e.g., `SUB T,1` to compute an offset, then `LD C,(FT)` to read the value at that address).
+This is especially useful after computing a target address in `FT` where `T` held intermediate data that has already been consumed (e.g., `SUB T,1` to compute an offset, then `LD C,(FT)` to read the value at that address — synthesized, so the pointer's value survives).
 
 #### Don't: Attempt any direct register-to-register transfer without T or FT
 
