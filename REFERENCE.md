@@ -356,7 +356,7 @@ On a machine with independent registers, writing `C` would not affect `BC`. On t
 The table has three columns: **Reads**, **Writes**, and **Clobbers**.
 
 - **Reads** uses the notation `r8/r8/... - r16/r16/...`: direct byte operands on the left of `-`, and their parent 16-bit pairs on the right.
-- **Writes** lists the registers the instruction actually modifies. A cell may name an 8-bit register (`T`), a 16-bit pair (`FT`, `BC`, `DE`, `HL` — both bytes written), or a pair spelled as its two halves (`F/T`, `B/C`, `D/E`, `H/L`, or a list such as `F/T/B/C`). The slash spelling is not a third kind of write: it names the same whole pair, so `F/T` and `FT` must be counted alike. A stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`. The table has 33 rows that name a pair with the literal token, and 94 that write a whole pair once the 61 halves-only spellings are included (36 of those exactly `F/T`); the [Native Instruction Table's legend](#instructions) carries the same counts.
+- **Writes** lists the registers the instruction actually modifies. A cell may name an 8-bit register (`T`), a 16-bit pair (`FT`, `BC`, `DE`, `HL` — both bytes written), or a pair spelled as its two halves (`F/T`, `B/C`, `D/E`, `H/L`, or a list such as `F/T/B/C`). The slash spelling is not a third kind of write: it names the same whole pair, so `F/T` and `FT` must be counted alike. A stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`. The table has 33 rows that name a pair with the literal token, and 95 that write a whole pair once the 62 halves-only spellings are included (36 of those exactly `F/T`); the [Native Instruction Table's legend](#instructions) carries the same counts.
 - **Clobbers** is the parent-pair closure of **Writes**: every pair containing a written byte, plus any pair named in **Writes** itself. A pair clobbered through only one written byte keeps its other byte — only the old 16-bit value is no longer valid.
 
 Separating **Writes** (actual register modifications) from **Clobbers** (parent-pair validity loss) makes it clear that writing `T` does not write `F` — a common misinterpretation when a single column mixes the two.
@@ -1664,9 +1664,24 @@ The `SUB DE,1; ADD D,1; ADD E,1` idiom converts count N into the pair `(N-1)/256
 Software interrupt; PC is set to (immediate × 8).
 ```
 SYSF <- 1
-Push (PC + 2) to HL stack
+Push to the HL stack
+HL <- (PC + 2)                ; the return address is stored in the pair
 PC <- Code[PC + 1] * 8
 ```
+`SYS` therefore has **two** effects on the `HL` pair, and they are different
+things: the **stack push** moves the pair's pointer and leaves a cell behind, and
+the **register write** puts the return address in the pair itself. The interrupt
+entry above describes the same two effects, and the [Native Instruction
+Table](#native-instruction-table) row for `SYS I8` lists `HL` in **Writes** for
+the second of them.
+
+**What the pushed word is, is not settled.** The hardware pushes the value the
+pair holds *at the time of the push*; whether that is the old `HL` or the return
+address depends on the order the push and the write are committed in, and the
+hardware and the simulator do not obviously agree on it. The pair's **register**
+value after a `SYS` is not in doubt — it is the return address — but the cell left
+on the stack is, and `RETI` pops the pair rather than reading it.
+
 Opcode: `10011011`
 
 ---
@@ -1716,7 +1731,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 
 - Left side of `-`: 8-bit registers used directly by the operation, plus child bytes of any explicit 16-bit operands.
 - Right side of `-`: 16-bit registers used directly by the operation, plus parent pairs of any explicit 8-bit operands.
-- **Writes** lists the registers the instruction actually modifies. A cell may name an 8-bit register (`T`), a 16-bit pair (`FT`, `BC`, `DE`, `HL` — both bytes written), or a pair spelled as its two halves (`F/T`, `B/C`, `D/E`, `H/L`, or a list such as `F/T/B/C`). The slash spelling is not a third kind of write: it names the same whole pair, so `F/T` counts exactly as `FT` does. A stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`. **Counting (of the 230 rows):** 33 rows name at least one pair with the literal pair token — the reading the machine-checked cross-check uses (`gen.py`'s `PAIRBYTES` test, one verdict row per such row in `REFERENCE-HANDREVIEW.md`, all `agree`). 94 rows write a whole pair once the `F/T`-style halves spellings are included: the same 33 plus 61 rows that name their pair(s) only as halves, 36 of those exactly `F/T`.
+- **Writes** lists the registers the instruction actually modifies. A cell may name an 8-bit register (`T`), a 16-bit pair (`FT`, `BC`, `DE`, `HL` — both bytes written), or a pair spelled as its two halves (`F/T`, `B/C`, `D/E`, `H/L`, or a list such as `F/T/B/C`). The slash spelling is not a third kind of write: it names the same whole pair, so `F/T` counts exactly as `FT` does. A stepped row writes its pointer pair as well as its data byte, e.g. `LD C,(FT+)` writes `C` and `FT`. **Counting (of the 230 rows):** 33 rows name at least one pair with the literal pair token — the reading the machine-checked cross-check uses (`gen.py`'s `PAIRBYTES` test, one verdict row per such row in `REFERENCE-HANDREVIEW.md`, all `agree`). 95 rows write a whole pair once the `F/T`-style halves spellings are included: the same 33 plus 62 rows that name their pair(s) only as halves, 36 of those exactly `F/T`.
 - **Clobbers** is the parent-pair closure of **Writes**: every 16-bit pair containing a written byte, plus any pair named in **Writes** itself. For a pair clobbered only through one written byte, the other byte is not changed and remains valid as an independent 8-bit value (e.g., `F` survives instructions that write only `T`, so flags set by `CMP` persist across a following `ADD T,I8`). See [Flags survival across T/F writes](#flags-survival-across-tf-writes) for the idiom.
 - Non-register side effects (stack state, `PC`, `IEF`) are appended after `;` in the Clobbers column.
 
@@ -1948,7 +1963,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `DJ E,S8` | E - DE | E | DE ; PC |
 | `DJ H,S8` | H - HL | H | HL ; PC |
 | `DJ L,S8` | L - HL | L | HL ; PC |
-| `SYS I8` | — - — | — | — ; HL (stack)/PC |
+| `SYS I8` | — - — | H/L | HL ; HL (stack)/PC |
 | `EI` | — - — | — | — ; IEF |
 | `DI` | — - — | — | — ; IEF |
 | `RETI` | H/L - HL | H/L | HL ; HL (stack)/PC |
