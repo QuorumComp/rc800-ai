@@ -1490,6 +1490,11 @@ Store T to configuration register indexed by C.
 ```
 CR[C] <- T
 ```
+When C selects one of the `RC8_SP_*` registers (`$00`–`$03`), this **writes a
+stack pointer** — and the pair it moves is chosen by C's value, so it cannot be
+named statically. Treat the affected pair as clobbered, as
+[Stack Pointer Access](#configuration-registers) describes.
+
 Opcode: `00001010`
 
 ---
@@ -1911,7 +1916,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 | `LCO T,(DE+)` | D/E - DE | T/DE | FT/DE |
 | `LCO T,(HL+)` | H/L - HL | T/HL | FT/HL |
 | `LCR T,(C)` | C - BC | T | FT |
-| `LCR (C),T` | T/C - FT/BC | — | — |
+| `LCR (C),T` | T/C - FT/BC | — | — ; SP |
 | `PUSH FT` | F/T - FT | — | — ; FT (stack) |
 | `PUSH BC` | B/C - BC | — | — ; BC (stack) |
 | `PUSH DE` | D/E - DE | — | — ; DE (stack) |
