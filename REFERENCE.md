@@ -12,7 +12,7 @@ The first implementation is called RC811.
 
 ## Introduction
 
-The RC811 (first implementation of the RC800 architecture) is an 8-bit CPU where every instruction completes in exactly 4 clock cycles. No pipelining, no variable latency — just predictable, deterministic execution.
+The RC811 (first implementation of the RC800 architecture) is an 8-bit CPU where every **native** instruction completes in exactly 4 clock cycles. No pipelining, no variable latency — just predictable, deterministic execution.
 
 What makes it unusual:
 
@@ -73,7 +73,7 @@ A few common operations break this rule: `ADD R8, i8`, `CMP R8, i8`, and `LD R8,
 
 **Synthesized spellings in these tables:** `LD T,(BC)`, `LD (BC),T` and the plain `LD (FT),R8` stores are `motorrc8` synthesized forms — the native step plus a walk back — shown plain here because the examples must not move the pointer. `LD T,(FT)` is one of the two native non-stepping hub loads. When the pointer may advance, the `(R16+)`/`(FT+)` step is one native instruction (see [Addressing Forms](#addressing-forms)).
 
-**Flags:** Only `CMP` and `TST` set the F register. Arithmetic, bitwise, load, store, and move instructions do not update flags *implicitly* — there is no implicit flag setting on this architecture. `F` is nonetheless an ordinary writable byte (the high half of `FT`), so anything that writes it replaces the condition codes with the value written: `LD F,(R16+)`, `LD FT,(R16)`, `EXT`, the flag constants, and the native `FT`-pointer byte step (`LD R8,(FT+)`, `LD (FT+),R8`), which advances `FT` and so writes its high half, `F`. (A plain FT access's `ADD FT,-1` walk also writes `F`, but it writes the pointer's own high byte back, so it restores the flags it passed through.) Do not read "loads do not update flags" as "loads through `F` preserve them".
+**Flags:** Only `CMP` and `TST` set the condition codes, which live in `F`. Arithmetic, bitwise, load, store, and move instructions do not update flags *implicitly* — there is no implicit flag setting on this architecture. `F` is nonetheless an ordinary writable byte (the high half of `FT`), so anything that writes it replaces the condition codes with the value written: `LD F,(R16+)`, `LD FT,(R16)`, `EXT`, the flag constants, and the native `FT`-pointer byte step (`LD R8,(FT+)`, `LD (FT+),R8`), which advances `FT` and so writes its high half, `F`. (A plain FT access's `ADD FT,-1` walk also writes `F`, but it writes the pointer's own high byte back, so it restores the flags it passed through.) Do not read "loads do not update flags" as "loads through `F` preserve them".
 
 **Flow control:**
 
@@ -149,7 +149,7 @@ main:
 - Post-increment: `(FT+)`, `(BC+)`, `(DE+)`, `(HL+)` — advances the register by the access width after the access (8-bit → 1, 16-bit → 2)
 - Store: `LD (R16), T` or `LD (R16+), T`
 - Load: `LD T, (R16)` or `LD T, (R16+)`
-- Single native byte accesses are: the post-increment forms over `BC`/`DE`/`HL` moving a hub byte (`LD T,(R16+)`, `LD (R16+),T`, and the `F` pair); the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`, since 2026-11-12); the stepped code-load and I/O byte rows (`LCO T,(R16+)` `$0D–$0F`, `LIO (R16+),T` `$31–$33`, `LIO T,(R16+)` `$35–$37`, since 2026-11-13); and the four no-step cells that cannot ride a stepping row — the plain hub-byte loads `LD F,(FT)` (`$28`) and `LD T,(FT)` (`$29`), and the FT exception cells `LCO T,(FT)` (`$0C`) and `LIO T,(FT)` (`$34`), whose loaded byte is `T`, a half of the pointer. Every **plain** byte access through a general pair, through `FT`, or via `LIO`/`LCO` is synthesized as the native step plus a walk back (`LD T,(BC)` = `LD T,(BC+)` / `ADD BC,-1`; `LD B,(FT)` = `LD B,(FT+)` / `ADD FT,-1`; `LIO (HL),T` = `LIO (HL+),T` / `ADD HL,-1`); the `(FT+)` spellings of the two exception cells synthesize as the cell plus `ADD FT,1`. The pre-decrement family was retired and `(-R16)` / `(-FT)` are operand errors. Every 16-bit stepped access is synthesized too. A stepped access through `FT` cannot move a hub byte at all: `T` and `F` are halves of the pointer being stepped, so `LD T,(FT+)`, `LD F,(FT+)`, `LD (FT+),T` and `LD (FT+),F` are operand errors ([stepped access](#post-increment-memory-access), [FT pointer](#8-bit-memory-access-through-ft-with-post-increment))
+- Single native byte accesses are: the post-increment forms over `BC`/`DE`/`HL` moving a hub byte (`LD T,(R16+)`, `LD (R16+),T`, and the `F` pair); the stepped byte forms through `FT` (`LD R8,(FT+)`, `LD (FT+),R8`, since 2026-11-12); the stepped code-load and I/O byte rows (`LCO T,(R16+)` `$0D–$0F`, `LIO (R16+),T` `$31–$33`, `LIO T,(R16+)` `$35–$37`, since 2026-11-13); and the four no-step cells that cannot ride a stepping row — the plain hub-byte loads `LD F,(FT)` (`$28`) and `LD T,(FT)` (`$29`), and the FT exception cells `LCO T,(FT)` (`$0C`) and `LIO T,(FT)` (`$34`), whose loaded byte is `T`, a half of the pointer. Every **plain** byte access that has a stepping counterpart is synthesized as the native step plus a walk back (`LD T,(BC)` = `LD T,(BC+)` / `ADD BC,-1`; `LD B,(FT)` = `LD B,(FT+)` / `ADD FT,-1`; `LIO (HL),T` = `LIO (HL+),T` / `ADD HL,-1`); the `(FT+)` spellings of the two exception cells synthesize as the cell plus `ADD FT,1`. The pre-decrement family was retired and `(-R16)` / `(-FT)` are operand errors. Every 16-bit stepped access is synthesized too. A stepped access through `FT` cannot move a hub byte at all: `T` and `F` are halves of the pointer being stepped, so `LD T,(FT+)`, `LD F,(FT+)`, `LD (FT+),T` and `LD (FT+),F` are operand errors ([stepped access](#post-increment-memory-access), [FT pointer](#8-bit-memory-access-through-ft-with-post-increment))
 
 ### I/O and Code Access
 
@@ -370,7 +370,7 @@ Separating **Writes** (actual register modifications) from **Clobbers** (parent-
 - `Writes T`: the instruction writes only `T`.
 - `Clobbers FT`: because `T` is the low byte of `FT`, the 16-bit value of `FT` is no longer valid. The `F` register itself is **not** modified.
 
-A stepped native data-memory load has the same shape with its pointer pair named in `Reads`: the stepped `LD T,(BC+)` reads `B/C - BC` and writes the stepped pair as well. The plain data load through a general pair, `LD T,(BC)`, is synthesized (`LD T,(BC+)` / `ADD BC,-1`), so its register effect is the stepped row's — but it is two instructions, not one.
+A stepped native data-memory load has the same shape with its pointer pair named in `Reads`: the stepped `LD T,(BC+)` reads `B/C - BC`, writes `T`, and advances `BC` by one. The plain data load through a general pair, `LD T,(BC)`, is synthesized (`LD T,(BC+)` / `ADD BC,-1`): net, it writes `T` and clobbers `FT` (because `T` is a half of `FT`), but the walk back restores `BC`, so the pointer is not left clobbered — the stepped row’s register effect minus the step, at the cost of a second instruction. Neither instruction writes `F`, so the condition codes survive.
 
 Another non-obvious example:
 
@@ -413,7 +413,7 @@ This is the most common source of bugs on the RC800 architecture. When mixing 8-
 
 Because the `Clobbers` column reports parent-pair validity loss — not byte modification (see the [Clobbers column note](#how-to-read-the-native-instruction-table) above) — the flag byte `F` is preserved by any instruction whose **Writes** column lists only `T`, and `T` is preserved by any instruction whose **Writes** column lists only `F`.
 
-Practical consequence: after `CMP T,I8`, `CMP R8,I8`, or `TST R16` sets flags in `F`, a following instruction that writes only `T` — such as `ADD T,I8`, `SUB T,I8`, `LD T,R8`, or `LD T,(FT)` — leaves those flags intact. (The synthesized plain load `LD T,(BC)` also leaves them intact: it is the stepped load plus `ADD BC,-1`, and neither the pointer step nor the walk back writes `F` — only `CMP` and `TST` do.) An immediately subsequent conditional instruction (`INST/CC`, `J/CC`) therefore reads the original comparison flags, not a stale or destroyed copy.
+Practical consequence: after `CMP T,I8`, `CMP R8,I8`, or `TST R16` sets flags in `F`, a following instruction that writes only `T` — such as `ADD T,I8`, `SUB T,I8`, `LD T,R8`, or `LD T,(FT)` — leaves those flags intact. (The synthesized plain load `LD T,(BC)` also leaves them intact: it is the stepped load plus `ADD BC,-1`, and neither the pointer step nor the walk back writes `F`.) An immediately subsequent conditional instruction (`INST/CC`, `J/CC`) therefore reads the original comparison flags, not a stale or destroyed copy.
 
 ```
         cmp     t,1             ; F <- Flags[T - 1]
@@ -428,11 +428,11 @@ Without the `T`-write-only property of `ADD T,I8`, computing a value from `T` be
 
 #### How to check synthesized instructions
 
-The [Native Instruction Table](#native-instruction-table) only lists native instructions. For synthesized instructions, determine clobbers by expanding the instruction and checking each native step:
+The [Native Instruction Table](#native-instruction-table) only lists native instructions. A synthesized instruction’s columns are the **net** effect of its expansion — what the whole sequence leaves changed, not every register it passes through:
 
 1. Find the expansion in the [Synthesized Instructions](#synthesized-instructions) section.
 2. Look up each native instruction in the [Native Instruction Table](#native-instruction-table).
-3. Apply the Clobber Rule: if any 8-bit register in a live pair is written, the whole pair is clobbered.
+3. Apply the Clobber Rule to the registers the sequence **leaves changed**: if an 8-bit register is left written, the whole pair is clobbered. A pointer that the expansion steps and then walks back is restored, so it is not clobbered; a pointer it leaves advanced is.
 
 **Example:** `LD FT, (BC)` is synthesized by `motorrc8` as three native instructions:
 
@@ -1982,7 +1982,7 @@ Measured: `ld ft,$1234`, `push bc/de`, `sub bc,1`, `ld/eq t,1`, `neg bc` and `ja
 
 ### Synthesized Instruction Table
 
-Instructions synthesized by `motorrc8` into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists the registers actually modified — an 8-bit register name, or a 16-bit pair where the whole pair is written — and the **Clobbers** column is its parent-pair closure. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
+Instructions synthesized by `motorrc8` into sequences of native instructions. The **Reads** column uses the same `r8/r8/... - r16/r16/...` notation as the native table. The **Writes** column lists the registers the spelling leaves changed — an 8-bit register name, or a 16-bit pair where the whole pair is written — and the **Clobbers** column is its parent-pair closure. Both are **net** effects, taken after the whole expansion: a transient step that the spelling walks back is not listed. Non-register side effects (stack state, `PC`) are appended after `;` in the Clobbers column.
 
 #### Immediate Loading
 
@@ -2077,20 +2077,20 @@ A stepped byte access through a **general pointer** (`BC`, `DE`, `HL`) is native
 - `LIO (R16), T` / `LIO T, (R16)` / `LCO T, (R16)` → the stepped cell / `ADD R16, -1`
 - `LCO T, (FT+)` / `LIO T, (FT+)` → `LCO T, (FT)` / `ADD FT, 1` — the exception cells do not step, so the walk *forward* is synthesized
 
-That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only six kinds of byte access stay a single instruction: the four no-step cells (the hub-byte loads `LD F,(FT)` at `$28` and `LD T,(FT)` at `$29`, the FT exception cells `LCO T,(FT)` at `$0C` and `LIO T,(FT)` at `$34`) and the stepped forms themselves; a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes `F` when the pointer is a general pair — only `CMP` and `TST` set the flags implicitly. When the pointer is `FT`, both the step and the walk back write the whole 16-bit pointer, whose high half **is** `F`: the plain forms land the pointer back on its original value, so `F` returns to the byte it held and the condition codes survive, while the stepped forms (`LD R8,(FT+)`, `LD (FT+),R8`) have no walk back and end one byte on, so the access replaces the condition codes. An access that *moves* `F` replaces them by definition.
+That is 2 instructions and 3 bytes where the stepped form is 1 and 1, so when the pointer's end value is dead or compensable, write the stepped form. Only six kinds of byte access stay a single instruction: the four no-step cells (the hub-byte loads `LD F,(FT)` at `$28` and `LD T,(FT)` at `$29`, the FT exception cells `LCO T,(FT)` at `$0C` and `LIO T,(FT)` at `$34`) and the stepped forms themselves; a hub byte has no stepped or plain-store form through `FT` (stepping `FT` would clobber the byte being moved), and `LD F,(R16)` / `LD (R16),F` are not offered either — take the native `ld f,(r16+)` and step back when the post-increment shape will do. A conditional plain access (`/CC`) wraps the whole expansion in its skip, so a skipped access skips its walk back too. Neither the step nor the walk back writes `F` when the pointer is a general pair — only `CMP` and `TST` set the flags implicitly. When the pointer is `FT`, both the step and the walk back write the whole 16-bit pointer, whose high half **is** `F`, but the rows are net: in the **plain** load and the **plain** store the walk back lands the pointer on its original value, so `F` returns to the byte it held and the condition codes survive, while the **stepped** load and store (`LD R8,(FT+)`, `LD (FT+),R8`) have no walk back and end one byte on, so the access replaces the condition codes. An access that *moves* `F` (`LD F,(FT)`, a plain hub load) replaces them by definition.
 
 #### 16-bit Memory Loads/Stores through R16
 
-Loading or storing a full 16-bit register pair through a non-FT pointer requires synthesized sequences.
+Loading or storing a full 16-bit register pair through a non-FT pointer requires synthesized sequences. The rows are **net**: the plain forms walk the pointer back with `ADD R16,-2`, so they leave `BC`/`DE`/`HL` unchanged; the stepped forms advance it by 2. A plain store's only effect is the memory write; every register is where it was.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
 | `LD FT,(BC)` | B/C - BC | F/T | FT |
 | `LD FT,(DE)` | D/E - DE | F/T | FT |
 | `LD FT,(HL)` | H/L - HL | F/T | FT |
-| `LD (BC),FT` | F/T/B/C - FT/BC | B/C | BC |
-| `LD (DE),FT` | F/T/D/E - FT/DE | D/E | DE |
-| `LD (HL),FT` | F/T/H/L - FT/HL | H/L | HL |
+| `LD (BC),FT` | F/T/B/C - FT/BC | — | — |
+| `LD (DE),FT` | F/T/D/E - FT/DE | — | — |
+| `LD (HL),FT` | F/T/H/L - FT/HL | — | — |
 | `LD FT,(BC+)` | B/C - BC | F/T/B/C | FT/BC |
 | `LD FT,(DE+)` | D/E - DE | F/T/D/E | FT/DE |
 | `LD FT,(HL+)` | H/L - HL | F/T/H/L | FT/HL |
@@ -2104,20 +2104,20 @@ Loading or storing a full 16-bit register pair through a non-FT pointer requires
 - `LD FT, (R16)` → `LD T, (R16+)` / `LD F, (R16+)` / `ADD R16, -2`
 - `LD (R16), FT` → `LD (R16+), T` / `LD (R16+), F` / `ADD R16, -2`
 
-The hub halves carry the word: `T` takes the low byte and `F` the high byte, each by a native stepped byte access. The `ADD R16,-2` pointer walks write only the general pair, not `F`, so the walk leaves the condition codes alone. The **load** does not: its high byte lands in `F`, so `LD FT,(R16)` and `LD FT,(R16+)` **replace the condition codes**. A **store** writes no hub byte — it reads `T` and `F` into memory — so `LD (R16),FT` and `LD (R16+),FT` leave the condition codes as they found them; but `F` is also the high half of the word being stored, so the stored value carries whatever was in `F`. Keep a test on the far side of a load, or re-test.
+The hub halves carry the word: `T` takes the low byte and `F` the high byte, each by a native stepped byte access. The `ADD R16,-2` pointer walk changes only the general pair, not `F`, so the walk itself leaves the condition codes alone. The **load** does not: whether plain or stepped, its high byte lands in `F`, so `LD FT,(R16)` and `LD FT,(R16+)` **replace the condition codes**. A **store** leaves the hub unchanged net — it reads `T` and `F` into memory — so `LD (R16),FT` and `LD (R16+),FT` leave the condition codes as they found them; but `F` is also the high half of the word being stored, so the stored value carries whatever was in `F`. Keep a test on the far side of a load, or re-test.
 
 #### 16-bit Memory Loads/Stores through FT
 
-Loading or storing a full 16-bit register pair through `FT` is also synthesized, and costs more than through a general pair: the native stepped bytes step general pairs, so `FT` has to be *lent* to the data pair. `EXG FT,R16` hands the pointer to `R16` and parks the data in the hub, the two native stepped accesses run through the borrowed pointer, and `EXG FT,R16` returns the stepped pointer and the loaded word (a store keeps its value in `R16` across the swap).
+Loading or storing a full 16-bit register pair through `FT` is also synthesized, and costs more than through a general pair: the native stepped bytes step general pairs, so `FT` has to be *lent* to the data pair. `EXG FT,R16` hands the pointer to `R16` and parks the data in the hub, the two native stepped accesses run through the borrowed pointer, and `EXG FT,R16` returns the stepped pointer and the loaded word (a store keeps its value in `R16` across the swap). The rows are **net**: the plain forms walk `FT` back with `ADD FT,-2` and leave it unchanged; the stepped forms advance it by 2. A plain store's only effect is the memory write; every register is where it was.
 
 | Instruction | Reads | Writes | Clobbers |
 |---|---|---|---|
 | `LD BC,(FT)` | F/T - FT | B/C | BC |
 | `LD DE,(FT)` | F/T - FT | D/E | DE |
 | `LD HL,(FT)` | F/T - FT | H/L | HL |
-| `LD (FT),BC` | F/T/B/C - FT/BC | F/T | FT |
-| `LD (FT),DE` | F/T/D/E - FT/DE | F/T | FT |
-| `LD (FT),HL` | F/T/H/L - FT/HL | F/T | FT |
+| `LD (FT),BC` | F/T/B/C - FT/BC | — | — |
+| `LD (FT),DE` | F/T/D/E - FT/DE | — | — |
+| `LD (FT),HL` | F/T/H/L - FT/HL | — | — |
 | `LD BC,(FT+)` | F/T - FT | F/T/B/C | FT/BC |
 | `LD DE,(FT+)` | F/T - FT | F/T/D/E | FT/DE |
 | `LD HL,(FT+)` | F/T - FT | F/T/H/L | FT/HL |
@@ -2131,7 +2131,7 @@ Loading or storing a full 16-bit register pair through `FT` is also synthesized,
 - `LD R16, (FT)` → `EXG FT,R16` / `LD T, (R16+)` / `LD F, (R16+)` / `EXG FT,R16` / `ADD FT, -2`
 - `LD (FT), R16` → `EXG FT,R16` / `LD (R16+), T` / `LD (R16+), F` / `EXG FT,R16` / `ADD FT, -2`
 
-The low byte is always accessed first (little-endian): `T` carries it, `F` the high byte. `ADD FT,-2` is not flag-neutral as a register write — `F` is the high half of `FT`, so the adjustment writes it — but in the **plain** forms the walk back lands the pointer on its original value, so `F` ends holding the byte it held before the access and the condition codes survive. The **stepped** forms have no walk back: `FT` finishes two bytes on, its high half becomes the high byte of the new address, and the access replaces the condition codes. Keep a test on the far side of a stepped FT word access, or re-test.
+The low byte is always accessed first (little-endian): `T` carries it, `F` the high byte. `ADD FT,-2` is not flag-neutral as a register write — `F` is the high half of `FT`, so the adjustment writes it — but the rows are net: in the **plain** load and the **plain** store the walk back lands the pointer on its original value, so `F` ends holding the byte it held before the access and the condition codes survive. The **stepped** load and store have no walk back: `FT` finishes two bytes on, its high half becomes the high byte of the new address, and the access replaces the condition codes. The direction does not change that split: the general pair carries the word in either direction, and `FT` holds the pointer. Keep a test on the far side of a stepped FT word access, or re-test.
 
 #### 8-bit Memory Access through FT with Post-increment
 
@@ -2173,7 +2173,7 @@ Byte I/O is native in the stepped cells over a general pair (`BC`, `DE`, `HL`); 
 
 **Byte cells are native and stepped** since 2026-11-13 (lco-step): `LIO T,(BC+)` is `$35`, `LIO (BC+),T` is `$31`, and so on — the plain spellings are the synthesized ones (stepped cell plus `ADD R16,-1`). The exception is `LIO T,(FT)` (`$34`): the load writes the half of the pointer it would step, exactly as with `LD`, so that cell never steps and `LIO T,(FT+)` synthesizes as `LIO T,(FT)` / `ADD FT,1`. There is no I/O store through `FT` in any shape.
 
-**Word forms differ from `LD`.** The word is two native stepped byte-I/O accesses through the pair pointer, low byte first, with an `EXG F,T` between them (which also preserves `FT` across a store): 4 instructions post-increment, 5 plain (the plain form walks the pointer back with `ADD R16,-2`). Word forms exist only through a **general pair** (`BC`/`DE`/`HL`); a word form through `FT` is an operand error. The `IO` access-type signal is asserted through each native step.
+**Word forms differ from `LD`.** The word is two native stepped byte-I/O accesses through the pair pointer, low byte first, with an `EXG F,T` between them (which also preserves `FT` across a store): 4 instructions post-increment, 5 plain (the plain form walks the pointer back with `ADD R16,-2`). Net, the plain form returns the pointer and the stepped form advances it by two; a word load writes the word into `FT` (so `F` takes the high byte and the condition codes are replaced), while a word store only reads `FT` (so the flags survive). Word forms exist only through a **general pair** (`BC`/`DE`/`HL`); a word form through `FT` is an operand error. The `IO` access-type signal is asserted through each native step.
 
 #### LCO with Post-increment
 
@@ -2185,7 +2185,7 @@ Byte code loads are native in the stepped cells over a general pair (`BC`, `DE`,
 | `LCO T,(DE+)` | D/E - DE | T/D/E | FT/DE |
 | `LCO T,(HL+)` | H/L - HL | T/H/L | FT/HL |
 
-**The byte cell is native and stepped** since 2026-11-13 (lco-step): `LCO T,(BC+)` is `$0D`, `LCO T,(DE+)` is `$0E`, `LCO T,(HL+)` is `$0F`; the plain spellings are synthesized (stepped cell plus `ADD R16,-1`). `LCO T,(FT)` (`$0C`) is the same FT exception as `LIO T,(FT)` — the loaded byte is `T`, half of the pointer — so it never steps, and `LCO T,(FT+)` synthesizes as `LCO T,(FT)` / `ADD FT,1`. The word load forms follow the `LIO` word pattern (two native stepped byte accesses, an `EXG F,T` between them: 4 instructions post-increment, 5 plain). The `CODE` access-type signal is asserted through each native step.
+**The byte cell is native and stepped** since 2026-11-13 (lco-step): `LCO T,(BC+)` is `$0D`, `LCO T,(DE+)` is `$0E`, `LCO T,(HL+)` is `$0F`; the plain spellings are synthesized (stepped cell plus `ADD R16,-1`). `LCO T,(FT)` (`$0C`) is the same FT exception as `LIO T,(FT)` — the loaded byte is `T`, half of the pointer — so it never steps, and `LCO T,(FT+)` synthesizes as `LCO T,(FT)` / `ADD FT,1`. The word load forms follow the `LIO` word pattern (two native stepped byte accesses, an `EXG F,T` between them: 4 instructions post-increment, 5 plain); net, the word lands in `FT`, so `F` takes the high byte and the condition codes are replaced. The `CODE` access-type signal is asserted through each native step.
 
 #### Multi-register Stack Operations
 
