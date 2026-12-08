@@ -24,7 +24,8 @@ loading bytes and comparing against D.
 ; --   T:  character to search for
 ; --
 ; -- Outputs:
-; --   FT: pointer to the first occurrence of the character, or 0 if not found
+; --   FT: pointer to the first occurrence of the character - as in C, a
+; --       search for '\0' finds the terminator - or 0 if not found
 ; --
         SECTION "strchr",CODE
 strchr:
