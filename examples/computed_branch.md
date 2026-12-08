@@ -51,14 +51,30 @@ Counts sum to 256: 1 + 15 + 16 + 16 + 16 + 64 + 16 + 16 + 96.
 ```
 OPCODE_TABLE:
         db      FLAGS_EQ          ; $00       : control/NOP (1)
+        REPT    15
         db      FLAGS_LTU         ; $01-$0F   : read (15)
+        ENDR
+        REPT    16
         db      FLAGS_NE          ; $10-$1F   : error (16)
+        ENDR
+        REPT    16
         db      FLAGS_EQ          ; $20-$2F   : control family (16)
+        ENDR
+        REPT    16
         db      FLAGS_NEGATIVE    ; $30-$3F   : write (16)
+        ENDR
+        REPT    64
         db      FLAGS_NE          ; $40-$7F   : error (64)
+        ENDR
+        REPT    16
         db      FLAGS_LTU         ; $80-$8F   : read extended (16)
+        ENDR
+        REPT    16
         db      FLAGS_NEGATIVE    ; $90-$9F   : write extended (16)
+        ENDR
+        REPT    96
         db      FLAGS_NE          ; $A0-$FF   : error (96)
+        ENDR
 ```
 
 ### Full Assembly

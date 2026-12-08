@@ -66,7 +66,7 @@ After writing `$FF`, `FT` reflects `Stack[$FF]`, which is whatever junk occupies
 ### Safety
 
 - **Bounds**: each stack is 256 words deep. The SP values `$00`–`$FF` are valid. Writing a value outside this range is undefined behavior.
-- **Lower/upper bounds**: `RC8_SP_LOW` and `RC8_SP_HIGH` define the stack boundaries. Writing an SP value outside these bounds may trigger a stack overflow/underflow interrupt.
+- **Lower/upper bounds**: `RC8_SP_LOW` and `RC8_SP_HIGH` are the stack boundary registers. An `LCR` SP write is **not** range-checked - the write takes any value - so software is responsible for keeping SP within the bounds.
 - **Register coherence**: the register is a live view into `Stack[SP]`. Writing the SP via `LCR (C),T` changes the register content to reflect the new top — the register does not retain its previous value. Treat any SP write as clobbering the register pair.
 - **Interrupt safety**: discarding entries (advancing SP) is safe with interrupts enabled. Rewinding (decreasing SP) to restore discarded entries is **not** safe with interrupts enabled — an interrupt handler's `PUSH` overwrites the freed entries. Disable interrupts around any discard+rewind window.
 - **Clobber considerations**: `LCR T,(C)` writes `T` (clobbers `FT`). `LCR (C),T` reads `T` and `C` but writes no registers (though it changes the target register stack's top). If `FT` is live, save it before reading the SP. Load `C` with `LD C,i8` before any `LCR` that targets `T`.

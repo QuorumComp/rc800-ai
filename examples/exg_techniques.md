@@ -18,17 +18,17 @@ Swap any two non-FT pairs by routing through FT. FT is restored at the end:
 
 ## Swapping Bytes
 
-A byte swap costs three moves and leaves the scratch holding the value it took out:
+There is no byte exchange through `T`, so a byte swap goes through the pair exchange: `EXG FT,BC` brings both bytes of `BC` to the hub, `EXG F,T` swaps them, and a second `EXG FT,BC` puts them back. Three exchanges, and `T`/`F` end as they started:
 
 ```
         ; Initial: T=$10, B=$20, C=$30
-        ld      t,b            ; T=$20
-        ld      b,c            ; B=$30
-        ld      c,t            ; C=$20
-        ; Result:  B=$30, C=$20, T=$20 (B's old value)
+        exg     ft,bc          ; T<->C, F<->B
+        exg     f,t            ; swap the two hub bytes
+        exg     ft,bc          ; T<->C, F<->B
+        ; Result:  B=$30, C=$20, T=$10 (T and F restored)
 ```
 
-When `T` must survive, or the bytes are low halves of pairs, exchange whole pairs instead and let the `F`↔`B` half of the exchange carry the byte across.
+When the bytes are low halves of pairs, exchange whole pairs instead and let the `F`↔`B` half of the exchange carry the byte across.
 
 ## Register Permutation
 

@@ -16,21 +16,24 @@ Five parameters: three fit in registers (T, BC, DE), two spill to the HL stack (
 |----------|------|-----------|
 | T | Parameter a / scratch accumulator | First 8-bit param; caller-saved; reused for d+e accumulation |
 | F | Saved a | High byte of FT; survives swap-pop (only touches HL) |
-| B | Part of parameter b | Callee-saved, pushed; reused to save multiplicand for multiply |
-| C | Part of parameter c | Callee-saved, pushed; reused to save multiplicand for multiply |
+| B | Part of parameter b | Callee-saved, pushed |
+| C | Part of parameter b (low byte) | Callee-saved, pushed; low byte of b |
 | D | Saved d+e / DJ counter | Callee-saved; holds intermediate sum, then serves as DJ loop counter |
-| E | Part of parameter e | Callee-saved; not needed in multiply (FT is the accumulator) |
+| E | Part of parameter c (low byte) | Callee-saved; low byte of c |
 | FT | Partial sum (a+b+c) / accumulator / result | Caller-saved; holds multiplicand, then product accumulator, then final result |
 | HL | Return address / stack access | swap-pop uses HL directly as operand — no register save needed |
 
 ### Caller
 
 ```
-        ; call f(a, b, c, d, e)
+        ; call stack_f(a, b, c, d, e)
         ; registers: T=a, BC=b, DE=c  |  stack: d(s8), e(u8)
 
+        ; The sacrificial slot is pushed first: JAL writes the return address
+        ; over the current top, and the params must end up below it.
+        push    hl             ; sacrificial slot for jal
+
         ; Push stack params in reverse declaration order
-        ; (first stack param ends up nearest the sacrificial slot)
         ld      t,e_val
         ld      f,0            ; zero-extend e (u8)
         ld      hl,ft
@@ -41,15 +44,14 @@ Five parameters: three fit in registers (T, BC, DE), two spill to the HL stack (
         ld      hl,ft
         push    hl             ; d on HL stack (first param pushed last)
 
-        push    hl             ; sacrificial slot for jal
-
-        ; Load register params
-        ld      t,a_val
+        ; Load register params.  a goes last: it lives in T, and LD FT,c
+        ; clobbers T.
         ld      bc,b_val
         ld      ft,c_val
         ld      de,ft
+        ld      t,a_val
 
-        jal     f
+        jal     stack_f
         ; FT = result
 ```
 
@@ -67,8 +69,8 @@ The swap-pop strategy extracts each parameter and discards it, incrementally cle
 
 ```
 ; --
-; -- f
-; --   f(u8 a, u16 b, u16 c, s8 d, u8 e) → u16
+; -- stack_f
+; --   stack_f(u8 a, u16 b, u16 c, s8 d, u8 e) → u16
 ; --   Computes: (a + low(b) + low(c)) * (d + e)
 ; --
 ; -- Inputs:
@@ -78,8 +80,8 @@ The swap-pop strategy extracts each parameter and discards it, incrementally cle
 ; -- Outputs:
 ; --   FT: (a + low(b) + low(c)) * (d + e) (u16)
 ; --
-        SECTION "f",CODE
-f:
+        SECTION "stack_f",CODE
+stack_f:
         ld      f,t            ; F=a (save before T is reused)
         push    bc/de          ; callee-saved (NOT hl)
 
@@ -96,8 +98,8 @@ f:
         ; Compute (a + b + c) in FT
         ld      t,f            ; T=a (restored from F)
         ld      f,0            ; FT=0:a
-        add     t,b            ; T=a+b
-        add     t,c            ; T=a+b+c; FT=0:(a+b+c)
+        add     t,c            ; T=a+low(b)
+        add     t,e            ; T=a+low(b)+low(c); FT=0:(a+b+c)
 
         ; Multiply: FT * (d+e) → FT via repeated addition
         ld      bc,ft          ; BC=multiplicand (save a+b+c)
@@ -164,7 +166,8 @@ For many stack parameters, bulk cleanup via `LCR` is more compact than individua
         lcr     t,(c)          ; T = SP_HL
         add     t,4            ; advance past ret dup, ret, d, e
         lcr     (c),t          ; SP_HL = new value
-        ld      hl,de          ; HL=ret (restore from DE)
+        ld      ft,de          ; FT = ret (restore from DE)
+        ld      hl,ft          ; HL = ret
         pop     ft             ; FT=result
         j       (hl)
 ```
@@ -212,7 +215,7 @@ f_combined:
 
 For 8-bit params where only the low byte is needed (e.g., array indexing), `ADD T,L` is sufficient.
 
-**Stack balance**: caller pushes 3 entries (e, d, sacrificial). Callee pops 3 total for swap-pop (2 swap-pops + 1 final `POP HL`). PICK variant pushes 1 extra (ret dup) and pops 4 in the epilogue. LCR advances by 4. Net: zero. All four register stacks are balanced on return.
+**Stack balance**: caller pushes 3 entries (sacrificial, e, d). Callee pops 3 total for swap-pop (2 swap-pops + 1 final `POP HL`). PICK variant pushes 1 extra (ret dup) and pops 4 in the epilogue. LCR advances by 4. Net: zero. All four register stacks are balanced on return.
 
 ### Worked Trace (swap-pop variant)
 
@@ -220,10 +223,10 @@ Assume `a=1, b=$0002, c=$0003, d=-1 (s8, $FF), e=4`. Expected: `(1+low($0002)+lo
 
 **Caller:**
 ```
-   push e:  HL=$0004 (zero-extended), SP_HL decremented
-  push d:  HL=$FFFF (sign-extended), SP_HL decremented
   push sacrificial: SP_HL decremented
-  jal f:   HL=ret_addr (overwrites sacrificial)
+   push e:  HL=$0004 (zero-extended), SP_HL decremented
+   push d:  HL=$FFFF (sign-extended), SP_HL decremented
+   jal stack_f: HL=ret_addr (written over the sacrificial slot)
 ```
 
 **Callee prologue:**
@@ -250,7 +253,7 @@ Assume `a=1, b=$0002, c=$0003, d=-1 (s8, $FF), e=4`. Expected: `(1+low($0002)+lo
 
 **Body:**
 ```
-  a+b+c: T=F(1), LD F,0, T+B(2)+C(3) = 6, FT=$0006
+  a+b+c: T=F(1), LD F,0, T+C(2)+E(3) = 6, FT=$0006
   d+e:   D=$03 (signed: -1+4=3; low-byte wrap gives correct result)
   mul:   ld bc,ft → BC=$0006, ld ft,0 → FT=$0000
          cmp d,0 → not zero, fall through

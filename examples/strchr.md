@@ -38,6 +38,7 @@ strchr:
         j/eq    .found          ; found the character
         cmp     t,0             ; null terminator?
         j/ne    .loop           ; not null, continue scanning
+        j       .not_found      ; null reached without a match
 
 .found
         sub     bc,1            ; BC = pointer to matched byte (undo post-increment)

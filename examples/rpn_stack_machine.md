@@ -48,7 +48,7 @@ conventional push. `POP FT` drops TOS and loads the next value — it is Forth's
 | `over` | `( a b -- a b a )` | `PUSH FT` / `PICK FT,2` | 8 |
 | `nip` | `( a b -- b )` | `SWAP FT` / `POP FT` | 8 |
 | `tuck` | `( a b -- b a b )` | `SWAP FT` / `PUSH FT` / `PICK FT,2` | 12 |
-| `2dup` | `( a b -- a b a b )` | `PUSH FT` / `PUSH FT` | 8 |
+| `2dup` | `( a b -- a b a b )` | `PUSH FT` / `PICK FT,2` / `PUSH FT` / `PICK FT,2` | 16 |
 | `rot` | `( a b c -- b c a )` | 6 instructions via BC | 24 |
 | `n@` | `( ... n -- ... n )` | `PICK FT,n` — **RETIRED: runtime index is no longer expressible (pre-2026-11-05 form)** | 4 |
 
@@ -82,6 +82,23 @@ holding cell — callee-saved, 16-bit, and never part of the FT stack:
         exg     ft,bc      ; FT = b, BC = a
         ; ... now FT has TOS, BC has 2nd ...
 ```
+
+### The Dispatcher Convention
+
+A word handler is entered from the dispatch chain, not called: the
+dispatcher has already fetched the token and saved the pointer, and it also
+pushed the current TOS, because the token load (`LD T,(BC+)`) and the `CMP`
+chain that follows both write halves of `FT`. So every handler begins with
+
+```
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
+```
+
+and returns with `j rpn_dispatch`. The dispatcher keeps the token pointer on
+the BC stack - it pops it, advances it, and pushes it again before the
+handler runs, because the handlers use `BC` as their second operand. A
+handler may clobber `BC`, `DE` and `H` freely (the interpreter saved them on
+entry); the FT stack is the data stack and must be left balanced.
 
 ### Why This Is Natural
 
@@ -147,6 +164,7 @@ Basic arithmetic uses the operand pattern with a single operation instruction.
 ; -- Outputs:
 ; --   FT: a+b (TOS)
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         add     ft,bc        ; FT = a + b (TOS)
@@ -163,6 +181,7 @@ Basic arithmetic uses the operand pattern with a single operation instruction.
 ; -- Outputs:
 ; --   FT: a-b (TOS)
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         sub     ft,bc        ; FT = a - b (TOS)
@@ -178,6 +197,7 @@ Basic arithmetic uses the operand pattern with a single operation instruction.
 ; -- Outputs:
 ; --   FT: -a (TOS)
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         neg     ft           ; FT = -a (TOS)
         j       rpn_dispatch ; return to dispatch loop
 
@@ -193,6 +213,7 @@ Basic arithmetic uses the operand pattern with a single operation instruction.
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = a (save before tst clobbers F)
         tst     ft           ; F = Flags[FT - 0] (clobbers F)
         j/ge    .rpn_abs_pos ; if a >= 0, skip negation
@@ -225,6 +246,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         and     t,c          ; T = a_low & b_low
@@ -239,6 +261,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         or      t,c          ; T = a_low | b_low
@@ -253,6 +276,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         xor     t,c          ; T = a_low ^ b_low
@@ -271,6 +295,7 @@ place:
 ; -- Outputs:
 ; --   FT: ~a (TOS)
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         not     ft           ; FT = ~a (TOS)
         j       rpn_dispatch ; return to dispatch loop
 
@@ -287,6 +312,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = n (shift count)
         pop     ft           ; FT = a (value)
         ls      ft,c         ; FT = a << (n & 0xF) (TOS)
@@ -305,6 +331,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = n (shift count)
         pop     ft           ; FT = a (value)
         rs      ft,c         ; FT = a >> (n & 0xF) (TOS)
@@ -323,6 +350,7 @@ place:
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = n (shift count)
         pop     ft           ; FT = a (value)
         rsa     ft,c         ; FT = a >>> (n & 0xF) (TOS)
@@ -350,28 +378,32 @@ the running product.
 ; --
 ; -- Clobbers: BC, DE, H
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      de,ft        ; DE = b (multiplier)
         pop     ft           ; FT = a (multiplicand)
         ld      bc,ft        ; BC = a (for shifting)
         ld      ft,0         ; FT = product = 0
+        push    ft           ; product lives on the FT stack
         ld      h,16         ; H = bit counter
 .rpn_mul_loop
         ; Check lowest bit of multiplier (E)
         ld      t,e          ; T = b_low
         and     t,1          ; T = b & 1
         cmp     t,0
-        add/gtu  ft,bc       ; if bit set, add multiplicand to product
-        ; Shift multiplicand left and multiplier right via FT
-        ; (ISA only has LS/RS on FT; save product on FT stack)
+        j/eq    .rpn_mul_skip
+        pop     ft           ; FT = product
+        add     ft,bc        ; product += multiplicand
         push    ft           ; save product
+.rpn_mul_skip
+        ; Shift multiplicand left and multiplier right via FT
         ld      ft,bc        ; FT = multiplicand
         ls      ft,1         ; FT = multiplicand << 1
         ld      bc,ft        ; BC = shifted multiplicand
         ld      ft,de        ; FT = multiplier
         rs      ft,1         ; FT = multiplier >> 1
         ld      de,ft        ; DE = shifted multiplier
-        pop     ft           ; restore product
         dj      h,.rpn_mul_loop
+        pop     ft           ; FT = product
         j       rpn_dispatch ; return to dispatch loop
 ```
 
@@ -416,24 +448,29 @@ would be faster for large quotients but significantly more complex.
 ; -- Outputs:
 ; --   FT: a / b (TOS)
 ; --
-; -- Clobbers: BC, DE
+; -- Clobbers: BC, DE, HL
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b (divisor)
         pop     ft           ; FT = a (dividend)
-        cmp     bc,0         ; division by zero check
+        tst     bc           ; division by zero check
         j/ne    .rpn_div_ok
         ld      ft,$ffff
         j       .rpn_div_end
 .rpn_div_ok
-        ld      de,0         ; DE = quotient = 0
+        ld      de,ft        ; DE = running remainder (CMP clobbers the FT copy)
+        ld      hl,0         ; HL = quotient
 .rpn_div_sub
+        ld      ft,de        ; FT = remainder (copy - CMP writes F)
         cmp     ft,bc        ; FT >= BC?
         j/ltu  .rpn_div_done
+        ld      ft,de        ; FT = remainder (CMP wrote F)
         sub     ft,bc        ; FT -= BC
-        add     de,1         ; quotient++
+        ld      de,ft        ; remainder = result
+        add     hl,1         ; quotient++
         j       .rpn_div_sub
 .rpn_div_done
-        ld      ft,de        ; FT = quotient (TOS)
+        ld      ft,hl        ; FT = quotient (TOS)
 .rpn_div_end
         j       rpn_dispatch ; return to dispatch loop
 ```
@@ -450,6 +487,7 @@ Comparison words pop two operands, compare them, and produce a flag result
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         cmp     ft,bc        ; F = Flags[a - b]
@@ -464,6 +502,7 @@ Comparison words pop two operands, compare them, and produce a flag result
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         cmp     ft,bc        ; F = Flags[a - b]
@@ -478,6 +517,7 @@ Comparison words pop two operands, compare them, and produce a flag result
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = b
         pop     ft           ; FT = a
         cmp     ft,bc        ; F = Flags[a - b]
@@ -497,6 +537,7 @@ depth or order naturally using native stack operations.
 ; -- rpn_dup
 ; --   ( a -- a a )  Duplicate TOS
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         push    ft           ; stack: [..., a, a]
         j       rpn_dispatch ; return to dispatch loop
 
@@ -504,6 +545,7 @@ depth or order naturally using native stack operations.
 ; -- rpn_drop
 ; --   ( a -- )  Drop TOS
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         pop     ft           ; stack: [...]
         j       rpn_dispatch ; return to dispatch loop
 
@@ -511,6 +553,7 @@ depth or order naturally using native stack operations.
 ; -- rpn_swap
 ; --   ( a b -- b a )  Swap top two elements
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         swap    ft           ; stack: [..., b, a]
         j       rpn_dispatch ; return to dispatch loop
 
@@ -518,6 +561,7 @@ depth or order naturally using native stack operations.
 ; -- rpn_over
 ; --   ( a b -- a b a )  Copy 2nd to TOS
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         push    ft           ; stack: [a, b, b], FT = b
         pick    ft,2         ; stack: [a, b, a], FT = a
         j       rpn_dispatch ; return to dispatch loop
@@ -528,6 +572,7 @@ depth or order naturally using native stack operations.
 ; --
 ; -- Clobbers: BC
 ; --
+        pop     ft           ; recover TOS (the dispatcher saved it across the token fetch)
         ld      bc,ft        ; BC = c
         pop     ft           ; FT = b
         swap    ft           ; FT = a
@@ -600,10 +645,15 @@ appropriate word. BC holds the token pointer, FT is the data stack:
 ; --
 ; -- Clobbers: DE, H
 ; --
+rpn_interpret:
         push    bc/de/hl     ; save callee-saved registers
+        push    bc           ; seed: token pointer for the first dispatch
 
 rpn_dispatch
+        pop     bc           ; recover token pointer saved before the last word
+        push    ft           ; TOS slot (the token load clobbers T)
         ld      t,(bc+)      ; T = next token
+        push    bc           ; save token pointer (the words use BC as an operand)
         cmp     t,$ff        ; halt token?
         j/eq    .rpn_halt
         cmp     t,$80        ; reserved opcode range?
@@ -645,12 +695,11 @@ rpn_dispatch
         j/eq    rpn_rshift
         j       rpn_dispatch ; unknown token, skip
 .rpn_literal
-        ; T already holds the value from the load above
-        push    ft           ; create slot (duplicate current TOS)
-        ld      f,0          ; F = 0 (high byte)
-        ; T still holds the value from the load above
+        ld      f,0          ; F = 0; T still holds the token -> FT = $00:token
         j       rpn_dispatch
 .rpn_halt
+        pop     bc           ; discard the saved token pointer
+        pop     ft           ; discard the TOS slot
         pop     hl/de/bc     ; restore callee-saved registers
         j       (hl)
 ```
@@ -660,7 +709,7 @@ rpn_dispatch
 Token stream for `(2 + 3) * 4`:
 
 ```
-        DB      2, 3, 0x80, 4, 0x82, 0xFF
+        DB      2, 3, $80, 4, $82, $FF
         ;       2  3  +     4  *    HALT
 ```
 
@@ -680,7 +729,7 @@ Stack trace:
 Token stream for `5 1 - 4 * 3 2 - /`:
 
 ```
-        DB      5, 1, 0x81, 4, 0x82, 3, 2, 0x81, 0x83, 0xFF
+        DB      5, 1, $81, 4, $82, 3, 2, $81, $83, $FF
         ;       5  1  -     4  *     3  2  -    /   HALT
 ```
 
@@ -708,12 +757,12 @@ Additional Forth words that compose from the primitives:
 | Forth word | Stack effect | Implementation | Cycles |
 |---|---|---|---|
 | `2drop` | `( a b -- )` | `POP FT` / `POP FT` | 8 |
-| `2dup` | `( a b -- a b a b )` | `PUSH FT` / `PUSH FT` | 8 |
+| `2dup` | `( a b -- a b a b )` | `PUSH FT` / `PICK FT,2` / `PUSH FT` / `PICK FT,2` | 16 |
 | `2swap` | `( a b c d -- c d a b )` | requires complex implementation via BC/DE/HL | 60+ |
 | `nip` | `( a b -- b )` | `SWAP FT` / `POP FT` | 8 |
-| `tuck` | `( a b -- b a b )` | `PUSH FT` / `SWAP FT` | 8 |
+| `tuck` | `( a b -- b a b )` | `SWAP FT` / `PUSH FT` / `PICK FT,2` | 12 |
 | `pick` | `( xn...x1 x0 n -- xn...x1 x0 xn )` | `PUSH FT` then `PICK FT,n` — **RETIRED: runtime index is no longer expressible (pre-2026-11-05 form)** | 8+ |
-| `?dup` | `( n -- n\|0 n\|0 )` | `PUSH FT` / `TST FT` / `POP/NE FT` | 12 |
+| `?dup` | `( n -- n\|0 n\|0 )` | `PUSH FT` / `TST FT` / `POP/EQ FT` | 12 |
 | `depth` | `( ... -- ... n )` | `LCR T,(C)` with C=RC8_SP_FT, then `NOT T` | 12 |
 
 `DEPTH` reads the FT stack pointer via `LCR` and inverts it to get the number

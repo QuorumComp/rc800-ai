@@ -40,7 +40,7 @@ quicksort_u8:
         push    bc/de/hl
 
         cmp     t,2
-        j/leu   .done
+        j/ltu   .done
 
         ; Save original count on FT stack for right-partition calculation
         ld      f,0
@@ -119,17 +119,18 @@ partition_u8:
 
         ; Load pivot value into B (B is free once BC is restored from stack)
         ld      b,(ft)          ; B = pivot value (LD R8,(FT): synthesized step + rewind; avoids clobbering T)
-
-        ; Restore count and set up DJ loop counter
-        pop     ft              ; FT = count
-        sub     t,1             ; T = count - 1
-        ld      c,t             ; C = loop counter
+        push    bc              ; save pivot (B); a later PICK,2 reaches the base dup
 
         ; Restore base pointer and set up scan/swap pointers
-        pick    bc,1           ; BC = base (from BC stack; C's counter survives)
+        pick    bc,2           ; BC = base (below the saved pivot + its dup)
         ld      ft,bc
         ld      de,ft           ; DE = scan pointer
         ld      hl,ft           ; HL = swap pointer
+
+        pop     bc              ; B = pivot value
+        pop     ft              ; FT = count
+        sub     t,1             ; T = count - 1
+        ld      c,t             ; C = loop counter
 
         ; Scan all elements except the pivot
 .loop

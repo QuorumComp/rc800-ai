@@ -14,8 +14,8 @@ Returns the index on success with F set to EQ, or sets F to NE if not found.
 | E | Mid index | Callee-saved (part of DE); survives address arithmetic |
 | T | Scratch / return | Caller-saved; memory loads, mid computation, return index |
 
-Address computation routes through the FT hub: base is saved to DE, mid is
-zero-extended into FT, then `ADD FT,DE` produces the element address. E holds
+Address computation routes through the FT hub: mid is zero-extended into FT,
+then `ADD FT,BC` produces the element address from the base held in BC. E holds
 mid across the clobber so it remains available for bounds updates and the
 return value.
 
@@ -40,19 +40,23 @@ return value.
 binary_search_u8:
         push    bc/de/hl
 
-        ld      bc,ft            ; BC = base pointer
-        ld      t,c              ; T = key
-        ld      d,t              ; D = key (callee-saved)
-        cmp     b,0              ; empty array?
+        push    ft              ; save base pointer on the FT stack
+        ld      t,c             ; T = key
+        ld      d,t             ; D = key (callee-saved)
+        ld      t,b             ; T = len
+        ld      l,t             ; L = len (temporary)
+        pop     ft              ; FT = base pointer
+        ld      bc,ft           ; BC = base pointer
+        cmp     l,0             ; empty array?
         j/eq    .not_found
 
-        ld      h,0              ; H = low = 0
-        ld      t,b              ; T = len
-        sub     t,1              ; T = len - 1
-        ld      l,t              ; L = high = len - 1
+        ld      t,l             ; T = len
+        sub     t,1             ; T = len - 1
+        ld      l,t             ; L = high = len - 1
+        ld      h,0             ; H = low = 0
 
 .loop
-        ld      t,h              ; T = low
+        ld      t,h             ; T = low
         cmp     t,l              ; F = Flags[low - high]
         j/gtu   .not_found       ; low > high, exhausted
 
@@ -62,12 +66,8 @@ binary_search_u8:
         rs      ft,1             ; FT = (low + high) / 2
         ld      e,t              ; E = mid
 
-        ; Load arr[base + mid] into T
-        ld      ft,bc            ; FT = base
-        ld      de,ft            ; DE = base (save)
-        ld      t,e              ; T = mid (clobbers FT)
-        ld      f,0              ; FT = 0:mid
-        add     ft,de            ; FT = base + mid
+        ; Load arr[base + mid] into T (E holds mid)
+        add     ft,bc            ; FT = base + mid
         ld      t,(ft)           ; T = arr[mid]
 
         cmp     t,d              ; F = Flags[arr[mid] - key]

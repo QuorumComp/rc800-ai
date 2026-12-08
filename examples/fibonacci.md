@@ -15,7 +15,7 @@ After `JAL fibonacci` returns `fib(n-2)` in FT, the FT stack top holds `fib(n-1)
 
 ### Limits
 
-- **n <= 24**: `fib(24) = 46369`, `fib(25) = 75025` overflows u16.
+- **n <= 24**: `fib(24) = 46368`, `fib(25) = 75025` overflows u16.
 - **Stack depth**: each call pushes FT once for the intermediate result. The 256-word FT stack is not the binding constraint — u16 overflow at n=25 is.
 
 ```
@@ -30,7 +30,7 @@ After `JAL fibonacci` returns `fib(n-2)` in FT, the FT stack top holds `fib(n-1)
 ; --   FT: fib(n) (u16)
 ; --
 ; -- Limits:
-; --   n <= 24. fib(24) = 46369, fib(25) = 75025 overflows u16.
+; --   n <= 24. fib(24) = 46368, fib(25) = 75025 overflows u16.
 ; --   FT stack depth ~256, but u16 overflow is the binding constraint.
 ; --
         SECTION "fibonacci",CODE
