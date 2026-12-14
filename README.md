@@ -26,6 +26,7 @@ The RC800 is a hypothetical 8-bit CPU architecture exploring what a mid-to-late 
 | File | Description |
 |------|-------------|
 | [`REFERENCE.md`](REFERENCE.md) | **Single authoritative source** for the ISA. See [For LLMs](#-for-llms) above. |
+| [`StandardCallingConvention.md`](StandardCallingConvention.md) | The RC800 family calling-convention standard (byte lanes T,B,C,D,E / fully-free pairs, callee-side extension, spill phase boundary, word ladders) — short statement; the machine-level copy lives in the RTL core repo, named inside. |
 | [`SUGGESTIONS.md`](SUGGESTIONS.md) | Recommended algorithms to implement on the RC800 platform, organized by difficulty tier. |
 | [`AGENTS.md`](AGENTS.md) | Instructions for AI assistants working in this repository. |
 

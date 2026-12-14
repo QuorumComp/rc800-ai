@@ -842,25 +842,32 @@ These are not jump vectors — the CPU sets PC directly to the address, and the 
 
 ### Parameter Passing
 
-Parameters are assigned in **pairs**. The first three params of size ≤2 bytes use the argregs **FT, BC, DE** (the i-th such param rides argreg i), whether 8-bit or 16-bit: an 8-bit value occupies the pair's **low half** (sign- or zero-extended in the high half per the declared type), a 16-bit value fills the pair. Params beyond the argregs (or wider than 2 bytes) spill onto the HL stack. `HL` is never used for a register param because `JAL` overwrites it with the return address.
+Parameters are assigned **left to right** over a claimed set. An 8-bit param takes the first unclaimed register of the byte lanes **T, B, C, D, E**; a 16-bit param takes the first unclaimed pair of **FT, BC, DE** — a pair is unclaimed only if **both** of its bytes are free (a word claims both bytes, so a byte in T blocks the FT pair). `HL` is never used for a register param because `JAL` overwrites it with the return address.
 
-- **8-bit param** — occupies the low half of the next argreg (FT→`T`, BC→`C`, DE→`E`), the high half sign- or zero-extended per the declared type; with no argreg left, one 16-bit word on the HL stack (value in the low byte, extension in the high byte)
-- **16-bit param** — occupies FT, BC, or DE in order, or one 16-bit word on the HL stack
-- **Multi-word (≥32-bit)** — a wide FIRST param (2–8 bytes) rides the FT stack as a word ladder: MSW in `FT`, the next word at `FT'`, LSW deepest at `FT^(W-1)` for a `W`-word value. The caller pushes the words LSW-first and leaves the MSW in the register; the callee consumes the ladder by popping `W-1` cells (one less word than the value uses). Other wide params spill onto the HL stack; see [32-Bit Value Convention](#32-bit-value-convention-ftft) and [StandardCallingConvention.md](StandardCallingConvention.md).
+- **D1 — extension is the callee's.** A register byte carries only its 8 bits; the callee extends per the declared type (sign for signed, zero for unsigned) and the caller guarantees nothing about the neighbouring byte. Stack cells are the exception: they carry the extension in the high byte.
+- **D2 — spill is a phase boundary.** The first param that cannot be placed starts the stack phase; every later param goes to the stack even if a slot frees up.
 
-There is no demotion or “hole” rule: an 8-bit param never blocks a 16-bit param from FT — both simply take the next argreg (the 8-bit value in its low half). The first three params of size ≤2 bytes always get FT, BC, DE; the rest go to the HL stack.
+- **8-bit param** — the first unclaimed lane of T, B, C, D, E; with no lane left, one 16-bit word on the HL stack (value in the low byte, extension in the high byte per the declared type)
+- **16-bit param** — the first fully-free pair of FT, BC, DE, or one 16-bit word on the HL stack
+- **Multi-word (≥32-bit)** — a wide FIRST param (3–8 bytes) rides the FT stack as a word ladder: MSW in `FT`, the next word at `FT'`, LSW deepest at `FT^(W-1)` for a `W`-word value. The caller pushes the words LSW-first and leaves the MSW in the register; the callee consumes the ladder by popping `W-1` cells (one less word than the value uses). Other wide params spill onto the HL stack; see [32-Bit Value Convention](#32-bit-value-convention-ftft) and [StandardCallingConvention.md](StandardCallingConvention.md).
+- **Variadic functions** take all their arguments on the stack — the callee's static window — with no register params. **Aggregates** pass by hidden pointer: the register value is the pointer word, whatever the struct weighs, never a value ladder.
 
-**Examples** (argregs; a byte value rides the pair's low half):
+**Examples** (the family standard's table):
 
 | Signature | Assignment |
 |-----------|-----------|
-| `f(u8 a, u8 b)` | `FT` (a→`T`), `BC` (b→`C`) |
-| `f(u16 a, u16 b)` | `FT` (a), `BC` (b) |
-| `f(u16 a, u8 b)` | `FT` (a), `BC` (b→`C`) |
-| `f(u8 a, u16 b)` | `FT` (a→`T`), `BC` (b) |
-| `f(u8 a, u8 b, u16 c)` | `FT` (a→`T`), `BC` (b→`C`), `DE` (c) |
-| `f(u8 a, u8 b, u8 c, s8 d, u8 e)` | `FT` (a→`T`), `BC` (b→`C`), `DE` (c→`E`), stack (d), stack (e) |
-| `f(u16 a, u16 b, u16 c)` | `FT` (a), `BC` (b), `DE` (c) |
+| `f(u8 a, u8 b)` | T, B |
+| `f(u16 a, u16 b)` | FT, BC |
+| `f(u16 a, u8 b)` | FT, B |
+| `f(u8 a, u16 b)` | T, BC |
+| `f(u8 a, u16 b, u8 c)` | T, BC, D |
+| `f(u8 a, u8 b, u16 c)` | T, B, —, DE (hole at C) |
+| `f(u8 a, u8 b, u8 c, s8 d, u8 e)` | T, B, C, D, E |
+| `f(u16 a, u16 b, u16 c)` | FT, BC, DE |
+
+A hole is possible and is **not mined**: in `f(u8 a, u8 b, u16 c)` the word takes DE and C stays free — no later byte param is back-filled into it (D2). Put 16-bit params first to give them access to FT: prefer `f(u16, u8)` → FT, B over `f(u8, u16)` → T, BC.
+
+**Return value** comes back in **FT** (T for a byte result; multi-word returns ride the same FT word ladder, MSW in the register). **BC, DE and HL are callee-saved; FT is caller-saved.**
 
 ### Stack Parameters
 
@@ -869,12 +876,12 @@ Parameters that do not fit in registers are passed on the HL stack. Each paramet
 **Caller responsibilities:**
 
 1. Push the stack parameters onto the HL stack in **reverse declaration order** (first stack param pushed last), so the first param ends up nearest the return address.
-2. Load the register parameters into their assigned argregs (FT/BC/DE) — a byte value rides the pair's low half, sign- or zero-extended in the high half per the declared type.
+2. Load the register parameters into their assigned lanes and pairs (8-bit: their T/B/C/D/E lane — only its 8 bits; the caller guarantees nothing about the pair-mate, D1. 16-bit: their FT/BC/DE pair).
 3. `JAL` — it writes the return address into the **HL register** (not the stack), so **no sacrificial slot is needed**; the callee's `push hl` materialises the return-address cell on the HL stack.
 
 ```
         ; call f(u8 a, u16 b, u16 c, s8 d, u8 e)
-        ; argregs: FT (a→T), BC (b), DE (c)  |  stack: d(s8), e(u8)
+        ; registers: T=a, BC=b, DE=c  |  stack: d(s8), e(u8)
         ld      t,arg_e
         ld      f,0            ; zero-extend (u8)
         ld      hl,ft
@@ -884,10 +891,9 @@ Parameters that do not fit in registers are passed on the HL stack. Each paramet
         ld      hl,ft
         push    hl             ; d on HL stack (first stack param pushed last)
         ld      ft,arg_c       ; c via FT (the only pair-transfer route)
-        ld      de,ft          ; DE = c (argreg 3)
-        ld      bc,arg_b       ; BC = b (argreg 2)
-        ld      t,arg_a        ; T = a (argreg 1, low half) — LAST: c's transfer used FT
-        ld      f,0            ; zero-extend (u8) in the high half
+        ld      de,ft          ; DE = c (argreg 4: the pair's first register)
+        ld      bc,arg_b       ; BC = b (argreg 2: the pair's first register)
+        ld      t,arg_a        ; T = a (the byte lane — only its 8 bits, D1) — LAST: c's transfer used FT
         jal     f              ; JAL writes the return address into HL (register) — no sacrificial slot
 ```
 
