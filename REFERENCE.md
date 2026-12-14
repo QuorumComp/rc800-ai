@@ -897,15 +897,19 @@ Parameters that do not fit in registers are passed on the HL stack. Each paramet
         jal     f              ; JAL writes the return address into HL (register) — no sacrificial slot
 ```
 
-**Stack layout after `JAL`:**
+**Stack layout at `JAL` time (the caller's SP = S):**
 
 ```
-  HL (index 0, SP)   = return address
-  index 1             = d (first stack param, pushed last)
-  index 2             = e (last stack param, pushed first)
+  Stack[S]    = free — the callee's `push hl` materialises the RA cell here
+  Stack[S+1]  = d (first stack param, pushed last)
+  Stack[S+2]  = e (last stack param, pushed first)
+  HL register = the return address (JAL writes the register only — a plain
+                register write does not update a stack cell)
 ```
 
-The first stack parameter is closest to the return address (index 1); later parameters sit at ever-higher indices, so a callee consumes them in declaration order.
+The first stack parameter sits one cell above the caller's SP — the RA cell the callee's `push hl` materialises lands just below it — and later parameters sit at ever-higher indices, so a callee consumes them in declaration order.
+
+The compilers' emitted convention differs in *who pops*: the emitted callee ingests the params into its frame and leaves them in place, and the emitted caller pops them after the return. The hand-written patterns here and in `examples/stack_params.md` clean up callee-side — at any call boundary, caller and callee must agree on one discipline.
 
 **Callee responsibilities:**
 
@@ -957,7 +961,7 @@ When a parameter must be reused across multiple operations, save it to a callee-
 After accessing parameters, any remaining entries on the HL stack must be discarded. If there are just a few entries, individual `POP HL` instructions are fine. For many entries, use `LCR` to advance the HL stack pointer in bulk:
 
 ```
-        ; Discard N+1 entries (N stack params + 1 sacrificial slot)
+        ; Discard N+1 entries (the RA cell + N stack params)
         ld      c,RC8_SP_HL
         lcr     t,(c)          ; T = SP_HL
         add     t,N+1          ; advance past remaining entries
@@ -974,7 +978,7 @@ The callee computes its result in FT. The epilogue saves the result on the FT st
         push    ft             ; dup result on FT stack
         ld      ft,hl          ; FT=ret (overwrites dup; original result preserved below)
         pop     de/bc          ; restore callee-saved
-        pop     hl             ; discard sacrificial slot
+        pop     hl             ; discard the RA cell (the push hl dup)
         ld      hl,ft          ; HL=ret
         pop     ft             ; FT=result (restored from FT stack)
         j       (hl)
@@ -990,7 +994,7 @@ When the callee makes a nested call, the inner callee's HL stack cleanup will di
         push    ft             ; save FT
         ld      ft,hl          ; FT=ret
         ; ... set up inner call, jal inner ...
-        pop     hl             ; discard inner args + sacrificial
+        pop     hl             ; discard the inner call's stack args (no slot)
         ld      hl,ft          ; restore outer ret
         pop     ft             ; restore FT
 ```
@@ -1001,17 +1005,13 @@ When the callee makes a nested call, the inner callee's HL stack cleanup will di
 f:
         push    bc/de          ; callee-saved (NOT hl)
 
-        ; swap-pop each stack param
+        ; swap-pop each stack param — no slot: the RA rides in the HL
+        ; register; each swap parks it in the consumed cell, each pop loads it back
         swap    hl; ld t,l; pop hl
         ; ... body: compute result in FT ...
 
-        push    ft             ; save result
-        ld      ft,hl          ; FT=ret
-        pop     de/bc          ; restore callee-saved
-        pop     hl             ; discard sacrificial slot
-        ld      hl,ft          ; HL=ret
-        pop     ft             ; FT=result
-        j       (hl)
+        pop     de/bc          ; restore callee-saved — HL is still ret
+        j       (hl)             ; the result is already in FT
 ```
 
 **Prologue/epilogue for functions with stack parameters** (`PICK` variant):
@@ -1058,7 +1058,7 @@ f:
 - **Caller-saves**: FT (always assumed destroyed by callee).
 - **HL**: holds the return address set by `JAL`. Management depends on the function type:
   - **No stack parameters**: standard `PUSH BC/DE/HL` / `POP HL/DE/BC`
-  - **Swap-pop variant**: prologue pushes only `BC/DE` (not HL). Params are consumed via `SWAP HL` / `POP HL`, which naturally preserves HL=ret between each pair. Epilogue `POP HL` discards the sacrificial slot.
+  - **Swap-pop variant**: prologue pushes only `BC/DE` (not HL). Params are consumed via `SWAP HL` / `POP HL`, which naturally preserves HL=ret between each pair (the swap parks the RA in the consumed cell, the pop loads it back). No slot exists, so the epilogue returns straight through the preserved HL.
   - **PICK variant**: prologue `PUSH HL` duplicates ret (shifting params to higher indices). Epilogue discards all remaining HL stack entries (ret dup, ret, and all params) via individual `POP HL` or `LCR` advance.
 
 ### Subroutines
@@ -1076,7 +1076,7 @@ Use register-list `PUSH`/`POP` forms in function prologues and epilogues (`PUSH 
 - Any save set can be expressed in at most two instructions: either individual pushes/pops (for 1-2 registers), or `PUSHA`/`POPA` plus one compensating `POP`/`PUSH` (for 3 registers).
 - This is why register-list syntax is preferred: it lets `motorrc8` pick the best encoding or expansion strategy.
 
-**Functions with stack parameters** use a different prologue/epilogue. See [Stack Parameters](#stack-parameters) for details. The key difference: HL is not part of the standard `PUSH BC/DE/HL` save set — it is managed through the HL stack. The swap-pop variant never pushes HL; it preserves ret naturally between `SWAP HL` / `POP HL` pairs and discards the sacrificial slot with a final `POP HL` in the epilogue. The PICK variant pushes HL in the prologue to duplicate ret (shifting params to higher indices for `PICK`), then discards all remaining entries in the epilogue.
+**Functions with stack parameters** use a different prologue/epilogue. See [Stack Parameters](#stack-parameters) for details. The key difference: HL is not part of the standard `PUSH BC/DE/HL` save set — it is managed through the HL stack. The swap-pop variant never pushes HL and no slot exists: ret rides in the HL register, each `SWAP HL` parks it in the consumed param's cell and the `POP HL` loads it back. The PICK variant pushes HL in the prologue to materialise the RA cell (shifting params to index 2+ for `PICK`), then discards the RA cell and the remaining params in the epilogue.
 
 **Functions with locals** can keep them on a callee-saved register stack and update them in place with `PICK`/`STOW`; see [Register-Stack Local Variables](#register-stack-local-variables).
 
@@ -2666,4 +2666,4 @@ Concrete, fully-commented implementations of common patterns and idioms live in 
 | setjmp/longjmp via LCR | [`setjmp_longjmp.md`](examples/setjmp_longjmp.md) | Saving/restoring all 4 register stack pointers via `LCR`; `PUSH HL` to capture return address; PUSH-duplicate survival across `LD C,i8` clobbering; `ADD T,1` to compensate for prologue pushes contaminating `SP_FT`, `SP_BC`, `SP_HL`; `PUSH FT`/`POP FT` to save the buffer pointer across the `SP_BC` restore (since `LD C,i8` clobbers `Stack[SP_BC]` at the restore point) |
 | Computed branch via FLAGS table | [`computed_branch.md`](examples/computed_branch.md) | 256-entry `FLAGS_*` dispatch table in code space; `LCO T,(FT)` lookup; `LD F,T` flag injection; `J/CC` chain with most-specific-first ordering; disjoint-range opcode dispatch where a value table cannot branch and a `CMP` cascade bloats |
 | RPN stack machine (Forth-like) | [`rpn_stack_machine.md`](examples/rpn_stack_machine.md) | **Stale since 2026-11-05** — the `PICK`/`STOW` index became an immediate, so the dynamic-depth words (`n@`, `pick`) are no longer expressible, though the static `PICK FT,n` forms remain valid; still demonstrated: FT stack as Forth data stack, `PUSH FT` = `dup`, `POP FT` = `drop`, `SWAP FT` = `swap`, BC as second-operand holding cell, operand pattern for all binary operations, and the full token-based interpreter dispatch |
-| Stack parameter passing | [`stack_params.md`](examples/stack_params.md) | HL stack parameter spillover; caller push order with sacrificial slot; callee `PUSH HL` / swap-pop parameter access; `PUSH FT` / `LD FT,HL` epilogue to save result and restore return address; nested call handling |
+| Stack parameter passing | [`stack_params.md`](examples/stack_params.md) | HL stack parameter spillover; caller push order with NO slot (`JAL` writes the RA into the HL register); callee `PUSH HL` / swap-pop parameter access; epilogue to save result and restore return address; nested call handling |

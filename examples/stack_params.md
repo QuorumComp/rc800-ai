@@ -29,9 +29,10 @@ Five parameters: three fit in registers (T, BC, DE), two spill to the HL stack (
         ; call stack_f(a, b, c, d, e)
         ; registers: T=a, BC=b, DE=c  |  stack: d(s8), e(u8)
 
-        ; The sacrificial slot is pushed first: JAL writes the return address
-        ; over the current top, and the params must end up below it.
-        push    hl             ; sacrificial slot for jal
+        ; NO sacrificial slot: JAL stores the return address into the HL
+        ; REGISTER — the stack top is the register, not a cell — so the
+        ; caller pushes only the params. The callee's push hl (when its
+        ; prologue pushes) materialises the RA cell just below them.
 
         ; Push stack params in reverse declaration order
         ld      t,e_val
@@ -55,12 +56,14 @@ Five parameters: three fit in registers (T, BC, DE), two spill to the HL stack (
         ; FT = result
 ```
 
-**Stack layout after `JAL` (callee entry):**
+**Stack layout at `JAL` time (the caller's SP = S):**
 
 ```
-  HL (index 0, SP)   = return address
-  index 1             = d  (first stack param, pushed last, closest to ret)
-  index 2             = e  (last stack param, pushed first)
+  Stack[S]    = free — the callee's push hl materialises the RA cell here
+  Stack[S+1]  = d  (first stack param, pushed last, closest to the RA cell)
+  Stack[S+2]  = e  (last stack param, pushed first)
+  HL register = the return address (JAL writes the register only; a plain
+                register write does not update a stack cell)
 ```
 
 ### Callee — Swap-pop Variant
@@ -112,13 +115,9 @@ stack_f:
 .mul_end
         ; FT = result
 
-        ; Epilogue
-        push    ft             ; dup result on FT stack
-        ld      ft,hl          ; FT=ret (overwrite dup; result preserved below)
+        ; Epilogue — no slot was pushed and the swap-pops consumed the
+        ; params: HL is still the return address and the result is in FT
         pop     de/bc          ; restore callee-saved
-        pop     hl             ; discard sacrificial slot
-        ld      hl,ft          ; HL=ret
-        pop     ft             ; FT=result
         j       (hl)
 ```
 
@@ -142,12 +141,12 @@ f_pick:
 
         ; ... body: compute result in FT ...
 
-        ; Epilogue — clean up HL stack
+        ; Epilogue — clean up HL stack (no slot: the cells are the RA dup
+        ; and the two params)
         push    ft             ; save result
         ld      ft,hl          ; FT=ret
         pop     de/bc          ; restore callee-saved
-        pop     hl             ; discard ret dup
-        pop     hl             ; discard ret
+        pop     hl             ; discard the RA cell (ret dup)
         pop     hl             ; discard d
         pop     hl             ; discard e
         ld      hl,ft          ; HL=ret
@@ -164,7 +163,7 @@ For many stack parameters, bulk cleanup via `LCR` is more compact than individua
         ld      de,ft          ; DE=ret (save; LCR clobbers FT)
         ld      c,RC8_SP_HL    ; C = SP_HL index
         lcr     t,(c)          ; T = SP_HL
-        add     t,4            ; advance past ret dup, ret, d, e
+        add     t,3            ; advance past the RA cell, d, e
         lcr     (c),t          ; SP_HL = new value
         ld      ft,de          ; FT = ret (restore from DE)
         ld      hl,ft          ; HL = ret
@@ -201,7 +200,9 @@ f_combined:
 
 **Parameter `a` survival**: `T` is clobbered by swap-pop. Save `a` in F (`LD F,T`) before param extraction — F survives because swap/pop only touches HL. The `PICK` variant is gentler: `PICK HL,nn` touches only HL, so FT survives the parameter reads themselves (the example still routes through `LD T,l` to move the value onward). Both variants therefore leave the parameter in a callee-saved byte (`D`/`E`) rather than in FT.
 
-**Swap-pop mechanics**: `SWAP HL` exchanges HL with `Stack[SP+1]`. The old HL value (ret_addr) is written to `Stack[SP+1]`. `POP HL` advances SP and reloads HL from `Stack[SP]` — which now holds ret_addr. The parameter is available in HL between swap and pop.
+**Swap-pop mechanics**: `SWAP HL` exchanges HL with `Stack[SP+1]`. The old HL value (ret_addr) is written to `Stack[SP+1]`. `POP HL` advances SP and reloads HL from `Stack[SP]` — which now holds ret_addr. The parameter is available in HL between swap and pop. With no slot this works untouched: at callee entry the first param is at `Stack[SP+1]` and the RA rides in the HL register until the first swap parks it.
+
+**The compilers' convention (ground truth)**: the emitted callees ingest the stack params into their frame and leave them in place; the emitted caller pops them after the return. A five-parameter probe shows the whole shape: the caller pushes e then d — no slot — and pops twice after the `jal`; the framed callee reads the two spilled params with `pick hl,#(F+2+k)` (F = its frame-cell count) and its epilogue pops only the frame cells and the RA cell. The hand-written patterns in this file clean up callee-side instead; at any boundary, caller and callee must agree on one discipline.
 
 **Extension discipline**: `d` is declared `s8` — the caller sign-extends with `EXT`. `e` is declared `u8` — the caller zero-extends with `LD F,0`. The callee reads only the low byte (`L`) for 8-bit params; the high byte is available if sign-extension is needed for arithmetic.
 
@@ -215,7 +216,7 @@ f_combined:
 
 For 8-bit params where only the low byte is needed (e.g., array indexing), `ADD T,L` is sufficient.
 
-**Stack balance**: caller pushes 3 entries (sacrificial, e, d). Callee pops 3 total for swap-pop (2 swap-pops + 1 final `POP HL`). PICK variant pushes 1 extra (ret dup) and pops 4 in the epilogue. LCR advances by 4. Net: zero. All four register stacks are balanced on return.
+**Stack balance**: caller pushes 2 entries (e, d) — no slot: the RA rides in the HL register. Callee pops 2 total for swap-pop (the 2 swap-pops — each pop loads the RA back out of the cell its swap parked it in). PICK variant pushes 1 extra (the RA cell) and pops 3 in the epilogue (RA cell + 2 params). LCR advances by 3. Net: zero. All four register stacks are balanced on return.
 
 ### Worked Trace (swap-pop variant)
 
@@ -223,10 +224,9 @@ Assume `a=1, b=$0002, c=$0003, d=-1 (s8, $FF), e=4`. Expected: `(1+low($0002)+lo
 
 **Caller:**
 ```
-  push sacrificial: SP_HL decremented
    push e:  HL=$0004 (zero-extended), SP_HL decremented
    push d:  HL=$FFFF (sign-extended), SP_HL decremented
-   jal stack_f: HL=ret_addr (written over the sacrificial slot)
+   jal stack_f: HL register=ret_addr (no slot pushed — the param cells are untouched)
 ```
 
 **Callee prologue:**
@@ -267,13 +267,8 @@ Assume `a=1, b=$0002, c=$0003, d=-1 (s8, $FF), e=4`. Expected: `(1+low($0002)+lo
 
 **Epilogue:**
 ```
-  push ft:  FT stack dup = result ($0012)
-  ld ft,hl: FT=ret, result preserved below
-  pop de/bc: BC=$0002, DE=$0003 restored
-  pop hl:   SP_HL incremented, sacrificial discarded
-  ld hl,ft: HL=ret
-  pop ft:   FT=$0012 (result)
-  j (hl):   return
+  pop de/bc: BC=$0002, DE=$0003 restored — HL is still ret (no slot pop)
+  j (hl):   return — the result ($0012) is already in FT
 ```
 
 ### Nested Call Pattern
@@ -284,11 +279,13 @@ When `f` calls another function that uses stack parameters, the inner callee's H
         push    ft             ; save FT
         ld      ft,hl          ; FT=ret (save outer return address)
         ; ... set up inner call params, jal inner ...
-        ; Inner callee cleans its own HL stack.
-        ; If inner call used stack params, advance SP past them:
+        ; If the inner callee consumed its own stack params (the swap-pop
+        ; discipline) there is nothing to advance. If it left them in place
+        ; (the compilers' convention — the caller pops), advance SP past
+        ; them: N cells, no slot:
         ld      c,RC8_SP_HL    ; C = SP_HL index
         lcr     t,(c)          ; T = SP_HL
-        add     t,N+1          ; N = inner stack param count
+        add     t,N            ; N = inner stack param count
         lcr     (c),t          ; SP_HL = new value
         ld      hl,ft          ; restore outer ret
         pop     ft             ; restore FT
