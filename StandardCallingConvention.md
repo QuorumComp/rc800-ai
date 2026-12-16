@@ -88,8 +88,15 @@ ride the HL stack as plain cells.
 
 ## Return value, save rules
 
-The result comes back in **FT** (T for a byte result). **BC, DE and HL are
-callee-saved; FT is caller-saved.**
+The result comes back in **FT** (T for a byte result). **BC and DE are
+callee-saved — across ordinary calls and returning kernel `SYS` calls alike;
+FT is caller-saved (scratch).** HL is the **link register**, not a fourth
+callee-saved pair: `JAL` writes the return address into it, the callee
+preserves the link (the standard `push hl` prologue / `pop hl` epilogue) and
+returns via `J (HL)` — the caller's pre-`JAL` HL is the caller's business. A
+`SYS`/`RETI` pair restores the HL value present at the `sys` instruction
+automatically; non-returning exits (the kernel's `SysExit`) are exempt from
+preservation-after-return.
 
 ## Variadic functions and aggregates
 

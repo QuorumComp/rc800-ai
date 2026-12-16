@@ -867,7 +867,7 @@ Parameters are assigned **left to right** over a claimed set. An 8-bit param tak
 
 A hole is possible and is **not mined**: in `f(u8 a, u8 b, u16 c)` the word takes DE and C stays free — no later byte param is back-filled into it (D2). Put 16-bit params first to give them access to FT: prefer `f(u16, u8)` → FT, B over `f(u8, u16)` → T, BC.
 
-**Return value** comes back in **FT** (T for a byte result; multi-word returns ride the same FT word ladder, MSW in the register). **BC, DE and HL are callee-saved; FT is caller-saved.**
+**Return value** comes back in **FT** (T for a byte result; multi-word returns ride the same FT word ladder, MSW in the register). **BC and DE are callee-saved — across ordinary calls and returning kernel `SYS` calls alike; FT is caller-saved (scratch).** HL is the **link register**, not a fourth callee-saved pair: `JAL` writes the return address into it, the callee preserves the link (the standard `push hl` prologue / `pop hl` epilogue) and returns via `J (HL)`; the caller's pre-`JAL` HL is the caller's business. A `SYS`/`RETI` pair restores the HL value present at the `sys` instruction automatically; non-returning exits (the kernel's `SysExit`) are exempt from preservation-after-return.
 
 ### Stack Parameters
 
@@ -1690,6 +1690,14 @@ hardware and the simulator do not obviously agree on it. The pair's **register**
 value after a `SYS` is not in doubt — it is the return address — but the cell left
 on the stack is, and `RETI` pops the pair rather than reading it.
 
+**Pointer arguments must live in shared memory.** During `SYS` the kernel's MMU
+configuration maps only the lower 16 KiB to kernel space, so a pointer argument
+addressing ordinary memory below `$4000` is kernel-invisible — the kernel reads
+and writes its own bank at that address, not the caller's structure. Client
+structures passed to syscalls belong in the linker's shared sections
+(`DATA_S`/`BSS_S`, CPU addresses >= `$4000`; see the HC800 linker
+documentation, `asmotor/doc/LinkerHC800.md`).
+
 Opcode: `10011011`
 
 ---
@@ -1986,7 +1994,7 @@ For the 16-bit/8-bit register mapping and clobber-checking rules, see [Register 
 - **LCO** has no store form (only load).
 - **Retired plain `LIO`/`LCO` spellings (2026-11-13, lco-step):** `LIO T,(BC)`, `LIO T,(DE)`, `LIO T,(HL)`, `LIO (BC),T`, `LIO (DE),T`, `LIO (HL),T`, `LCO T,(BC)`, `LCO T,(DE)` and `LCO T,(HL)` are **not native** and have no opcode. They survive only as compiler-internal pseudo-accesses (the RC8 backend expands them in its text pass, `rc8ExpandPlainByteAccesses`, before emitting) and as `motorrc8` synthesized source (the stepped cell plus `ADD R16,-1`, 2 instructions / 3 bytes); `sdasrc8` rejects them by policy. The native cells are the stepped `LIO T,(R16+)`, `LIO (R16+),T` and `LCO T,(R16+)` rows above; `LIO T,(FT)` and `LCO T,(FT)` are the two non-stepping exception cells.
 - **DJ** decrements the register first, then tests the *decremented register* for zero — it never reads the flags, so `DJ F` touches `F` only as its counter operand, not as a condition source. The register is listed in the **Writes** column because it is always modified; `PC` is listed after `;` in the **Clobbers** column because it may be modified.
-- **reti** pops the HL stack and restores PC from the popped value, then resumes the previous interrupt mode.
+- **reti** takes PC from the **HL register** (`PC <- HL`), then pops the HL stack (restoring the HL value and rebalancing the ring), then resumes the previous interrupt mode. The pseudocode in the [RETI](#reti) subsection (`PC <- HL` / `Pop HL stack`) and the RTL docs are the authority: the popped cell is **not** the PC source.
 
 ---
 
