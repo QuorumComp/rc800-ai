@@ -141,7 +141,7 @@ main:
 
 ### Register List Syntax
 
-- **List syntax** (`/`): `PUSH BC/DE` pushes only BC and DE individually (two `PUSH` instructions). `POP BC/DE` pops them in reverse order. `PUSH BC/DE/HL` pushes all three (expands to `PUSHA` / `POP FT`). `POP BC/DE/HL` pops them (expands to `POPA` / `PUSH FT`).
+- **List syntax** (`/`): `PUSH BC/DE` pushes only BC and DE individually (two `PUSH` instructions). `POP BC/DE` pops them individually (two `POP` instructions; the pairs' rings are independent, so the list order does not affect the result). `PUSH BC/DE/HL` pushes all three (expands to `PUSHA` / `POP FT`). `POP BC/DE/HL` pops them (expands to `PUSH FT` / `POPA`).
 
 ### Addressing Forms
 
@@ -1073,7 +1073,7 @@ Use register-list `PUSH`/`POP` forms in function prologues and epilogues (`PUSH 
 
 - `PUSHA`/`POPA` execute in the same time as a single-register `PUSH`/`POP`.
 - For procedures that do not return a value in FT, `PUSHA`/`POPA` is usually the fastest full-save prologue/epilogue.
-- Any save set can be expressed in at most two instructions: either individual pushes/pops (for 1-2 registers), or `PUSHA`/`POPA` plus one compensating `POP`/`PUSH` (for 3 registers).
+- Any save set can be expressed in at most two instructions: either individual pushes/pops (for 1-2 registers), or `PUSHA` followed by one compensating `POP`, or one compensating `PUSH` followed by `POPA` (for 3 registers).
 - This is why register-list syntax is preferred: it lets `motorrc8` pick the best encoding or expansion strategy.
 
 **Functions with stack parameters** use a different prologue/epilogue. See [Stack Parameters](#stack-parameters) for details. The key difference: HL is not part of the standard `PUSH BC/DE/HL` save set — it is managed through the HL stack. The swap-pop variant never pushes HL and no slot exists: ret rides in the HL register, each `SWAP HL` parks it in the consumed param's cell and the `POP HL` loads it back. The PICK variant pushes HL in the prologue to materialise the RA cell (shifting params to index 2+ for `PICK`), then discards the RA cell and the remaining params in the epilogue.
@@ -2219,7 +2219,7 @@ Byte code loads are native in the stepped cells over a general pair (`BC`, `DE`,
 
 **Expansions:**
 - `PUSH BC/DE/HL` → `PUSHA` / `POP FT` (push all except FT)
-- `POP BC/DE/HL` → `POPA` / `PUSH FT` (pop all except FT)
+- `POP BC/DE/HL` → `PUSH FT` / `POPA` (pop all except FT)
 - `PUSH R16/R16` → individual `PUSH` per listed register
 - `POP R16/R16` → individual `POP` per listed register
 - `SWAP R16/R16` → individual `SWAP` per listed register
